@@ -102,7 +102,21 @@ fun onGoogleSignInClicked(
             val cred = try {
                 credentialManager.getCredential(activity, request).credential
             } catch (primaryCancel: GetCredentialCancellationException) {
-                throw primaryCancel
+                val msg = (primaryCancel.errorMessage?.toString() ?: primaryCancel.message ?: "").lowercase()
+                if (msg.contains("reauth") || msg.contains("16")) {
+                    Log.w(AUTH_TAG, "GetSignInWithGoogleOption hit reauth/16 ($msg), trying GetGoogleIdOption fallback", primaryCancel)
+                    val fallbackOption = GetGoogleIdOption.Builder()
+                        .setFilterByAuthorizedAccounts(false)
+                        .setServerClientId(clientId)
+                        .setAutoSelectEnabled(false)
+                        .build()
+                    val fallbackRequest = GetCredentialRequest.Builder()
+                        .addCredentialOption(fallbackOption)
+                        .build()
+                    credentialManager.getCredential(activity, fallbackRequest).credential
+                } else {
+                    throw primaryCancel
+                }
             } catch (primaryErr: GetCredentialException) {
                 Log.w(AUTH_TAG, "GetSignInWithGoogleOption failed (${primaryErr.type}), trying GetGoogleIdOption fallback", primaryErr)
                 val fallbackOption = GetGoogleIdOption.Builder()
