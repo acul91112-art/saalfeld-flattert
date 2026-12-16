@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">Saalfeld flattert</string>
+    <string name="nav_home">Startseite</string>
+    <string name="nav_friends">Freunde</string>
+    <string name="nav_photos">Fotos</string>
+    <string name="action_register">Register</string>
+    <string name="action_okay">Okay</string>
+    <string name="action_cancel">Abbrechen</string>
+    <string name="action_sign_in_google">Mit Google anmelden</string>
+    <string name="action_sign_out">Abmelden</string>
+    <string name="title_bird_register">Thüringer Vogelregister</string>
+    <string name="title_friends_leaderboard">Freunde &amp; Bestenliste</string>
+    <string name="title_photos_identify">Fotos &amp; Vogelbestimmung</string>
+    <string name="label_total_birds">Gezählte Vögel</string>
+    <string name="label_discovered_species">Entdeckte Arten</string>
+    <string name="label_rarity_distribution">Seltenheitsverteilung</string>
+    <string name="label_weekly_champ">Bester Zähler der Woche</string>
+    <string name="label_monthly_champ">Bester Zähler des Monats</string>
+    <string name="label_yearly_champ">Bester Zähler des Jahres</string>
+    <string name="label_photo_sources">Bildquellen &amp; Lizenzen</string>
+</resources>

@@ -1,0 +1,850 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DateRange
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PersonRemove
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.model.FriendLinkDoc
+import com.example.data.model.PeriodKeys
+import com.example.data.model.PublicBirdProfile
+import com.example.ui.components.BirdAvatarView
+import com.example.ui.components.RarityBadge
+import com.example.ui.theme.CrownGold
+import com.example.ui.theme.CrownGoldContainer
+import com.example.ui.theme.EmeraldDarkContainer
+import com.example.ui.theme.EmeraldPrimary
+import com.example.ui.theme.ErrorContainerDark
+import com.example.ui.theme.ErrorCoral
+import com.example.ui.theme.ForestDeep
+import com.example.ui.theme.ForestElevated
+import com.example.ui.theme.ForestOutline
+import com.example.ui.theme.ForestSurface
+import com.example.ui.theme.MintOnContainer
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextSage
+import com.example.ui.theme.TextWhite
+import com.example.ui.viewmodel.LeaderboardScope
+import com.example.ui.viewmodel.UiState
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FriendsLeaderboardScreen(
+    currentUserId: String,
+    profilesState: UiState<List<PublicBirdProfile>>,
+    friendsState: UiState<List<FriendLinkDoc>>,
+    weeklyChampion: PublicBirdProfile?,
+    monthlyChampion: PublicBirdProfile?,
+    yearlyChampion: PublicBirdProfile?,
+    onAddFriend: (PublicBirdProfile) -> Unit,
+    onRemoveFriend: (String, String) -> Unit,
+    contentPadding: PaddingValues
+) {
+    var scopeFilter by remember { mutableStateOf(LeaderboardScope.ALL_USERS) }
+    var friendSearchQuery by remember { mutableStateOf("") }
+    var selectedProfile by remember { mutableStateOf<PublicBirdProfile?>(null) }
+
+    val allProfiles = (profilesState as? UiState.Success)?.data ?: emptyList()
+    val friendLinks = (friendsState as? UiState.Success)?.data ?: emptyList()
+    val friendUids = remember(friendLinks) { friendLinks.map { it.friendUid }.toSet() }
+
+    val rankLookup = remember(allProfiles) {
+        allProfiles.mapIndexed { idx, p -> p.userId to (idx + 1) }.toMap()
+    }
+
+    val displayedProfiles = remember(allProfiles, friendUids, scopeFilter, currentUserId) {
+        when (scopeFilter) {
+            LeaderboardScope.ALL_USERS -> allProfiles
+            LeaderboardScope.FRIENDS_ONLY -> allProfiles.filter {
+                it.userId == currentUserId || friendUids.contains(it.userId)
+            }
+        }
+    }
+
+    val searchResults = remember(friendSearchQuery, allProfiles, currentUserId) {
+        val q = friendSearchQuery.trim().lowercase()
+        if (q.isEmpty()) emptyList()
+        else allProfiles.filter {
+            it.userId != currentUserId && it.usernameLower.contains(q)
+        }.take(6)
+    }
+
+    val weekKey = remember { PeriodKeys.currentWeekKey() }
+    val monthKey = remember { PeriodKeys.currentMonthKey() }
+    val yearKey = remember { PeriodKeys.currentYearKey() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(contentPadding),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 720.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Freunde & Bestenliste",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = TextWhite
+                    )
+                    Text(
+                        text = "Vergleiche deine Thüringer Vogelsichtungen",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSage
+                    )
+                }
+            }
+
+            // 3 Perioden-Ranglisten über der Tabelle
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PeriodChampionCard(
+                        title = "Bester Zähler der Woche",
+                        champion = weeklyChampion,
+                        birdsCount = weeklyChampion?.activeWeekBirds(weekKey) ?: 0,
+                        icon = Icons.Rounded.Today,
+                        accent = EmeraldPrimary,
+                        onClick = { weeklyChampion?.let { selectedProfile = it } }
+                    )
+                    PeriodChampionCard(
+                        title = "Bester Zähler des Monats",
+                        champion = monthlyChampion,
+                        birdsCount = monthlyChampion?.activeMonthBirds(monthKey) ?: 0,
+                        icon = Icons.Rounded.CalendarMonth,
+                        accent = Color(0xFF38BDF8),
+                        onClick = { monthlyChampion?.let { selectedProfile = it } }
+                    )
+                    PeriodChampionCard(
+                        title = "Bester Zähler des Jahres",
+                        champion = yearlyChampion,
+                        birdsCount = yearlyChampion?.activeYearBirds(yearKey) ?: 0,
+                        icon = Icons.Rounded.DateRange,
+                        accent = CrownGold,
+                        onClick = { yearlyChampion?.let { selectedProfile = it } }
+                    )
+                }
+            }
+
+            // Freunde suchen & hinzufügen
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = ForestSurface),
+                    border = BorderStroke(1.dp, ForestOutline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PersonAdd,
+                                contentDescription = null,
+                                tint = EmeraldPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Freunde nach Benutzernamen finden",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextWhite
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = friendSearchQuery,
+                            onValueChange = { friendSearchQuery = it },
+                            placeholder = { Text("Benutzername eingeben...") },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Search, contentDescription = null, tint = EmeraldPrimary)
+                            },
+                            trailingIcon = {
+                                if (friendSearchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { friendSearchQuery = "" }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Suche leeren", tint = TextSage)
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = EmeraldPrimary,
+                                unfocusedBorderColor = ForestOutline,
+                                focusedContainerColor = ForestDeep,
+                                unfocusedContainerColor = ForestDeep,
+                                focusedTextColor = TextWhite,
+                                unfocusedTextColor = TextWhite
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("friend_search_input")
+                        )
+
+                        if (friendSearchQuery.trim().isNotEmpty() && searchResults.isEmpty()) {
+                            Text(
+                                text = "Kein passender Benutzer gefunden.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextMuted
+                            )
+                        }
+
+                        searchResults.forEach { candidate ->
+                            val isFriend = friendUids.contains(candidate.userId)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(ForestElevated)
+                                    .clickable { selectedProfile = candidate }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    BirdAvatarView(
+                                        avatarId = candidate.avatarId,
+                                        avatarBase64 = candidate.avatarBase64,
+                                        size = 38.dp
+                                    )
+                                    Column {
+                                        Text(
+                                            text = candidate.username,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = TextWhite,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${candidate.totalBirds} Vögel · ${candidate.totalPoints} Pkt",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSage
+                                        )
+                                    }
+                                }
+
+                                if (isFriend) {
+                                    OutlinedButton(
+                                        onClick = { onRemoveFriend(candidate.userId, candidate.username) },
+                                        border = BorderStroke(1.dp, ForestOutline)
+                                    ) {
+                                        Text("Befreundet", color = EmeraldPrimary)
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { onAddFriend(candidate) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = EmeraldPrimary,
+                                            contentColor = ForestDeep
+                                        )
+                                    ) {
+                                        Text("Hinzufügen")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Filter-Umschalter: Gesamtliste vs. Nur Freunde
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Gesamtbestenliste",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = TextWhite
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LeaderboardScope.entries.forEach { scope ->
+                            FilterChip(
+                                selected = scopeFilter == scope,
+                                onClick = { scopeFilter = scope },
+                                label = { Text(scope.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = EmeraldDarkContainer,
+                                    selectedLabelColor = MintOnContainer,
+                                    containerColor = ForestSurface,
+                                    labelColor = TextSage
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            when (profilesState) {
+                UiState.Loading -> {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(32.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = EmeraldPrimary)
+                        }
+                    }
+                }
+
+                is UiState.Error -> {
+                    item {
+                        Surface(
+                            color = ErrorContainerDark,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = profilesState.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextWhite,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                }
+
+                is UiState.Success -> {
+                    // Tabellen-Kopfzeile
+                    item {
+                        Surface(
+                            color = ForestElevated,
+                            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+                            border = BorderStroke(1.dp, ForestOutline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "#",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSage,
+                                    modifier = Modifier.width(34.dp)
+                                )
+                                Text(
+                                    text = "Beobachter",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSage,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "Vögel",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSage,
+                                    modifier = Modifier.width(62.dp)
+                                )
+                                Text(
+                                    text = "Punkte",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = CrownGold,
+                                    modifier = Modifier.width(66.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (displayedProfiles.isEmpty()) {
+                        item {
+                            Surface(
+                                color = ForestSurface,
+                                shape = RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp),
+                                border = BorderStroke(1.dp, ForestOutline),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Group,
+                                        contentDescription = null,
+                                        tint = TextSage,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                    Text(
+                                        text = "Noch keine Freunde in der Liste. Suche oben nach Benutzernamen!",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextSage
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        itemsIndexed(displayedProfiles, key = { _, p -> p.userId }) { index, profile ->
+                            val globalRank = rankLookup[profile.userId] ?: (index + 1)
+                            val isMe = profile.userId == currentUserId
+                            LeaderboardTableRow(
+                                rank = globalRank,
+                                profile = profile,
+                                isCurrentUser = isMe,
+                                isFriend = friendUids.contains(profile.userId),
+                                onClick = { selectedProfile = profile }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    selectedProfile?.let { profile ->
+        val rank = rankLookup[profile.userId] ?: 0
+        val isSelf = profile.userId == currentUserId
+        val isFriend = friendUids.contains(profile.userId)
+        FriendProfileSheet(
+            profile = profile,
+            globalRank = rank,
+            isSelf = isSelf,
+            isFriend = isFriend,
+            onAddFriend = { onAddFriend(profile) },
+            onRemoveFriend = { onRemoveFriend(profile.userId, profile.username) },
+            onDismiss = { selectedProfile = null }
+        )
+    }
+}
+
+@Composable
+private fun PeriodChampionCard(
+    title: String,
+    champion: PublicBirdProfile?,
+    birdsCount: Int,
+    icon: ImageVector,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(enabled = champion != null) { onClick() },
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = ForestSurface),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = accent.copy(alpha = 0.16f),
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Column {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accent
+                    )
+                    Text(
+                        text = champion?.username ?: "Noch keine Sichtung",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (champion != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "$birdsCount Vögel",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = CrownGold,
+                        fontWeight = FontWeight.Bold
+                    )
+                    BirdAvatarView(
+                        avatarId = champion.avatarId,
+                        avatarBase64 = champion.avatarBase64,
+                        size = 34.dp,
+                        borderColor = accent
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LeaderboardTableRow(
+    rank: Int,
+    profile: PublicBirdProfile,
+    isCurrentUser: Boolean,
+    isFriend: Boolean,
+    onClick: () -> Unit
+) {
+    val rankColor = when (rank) {
+        1 -> CrownGold
+        2 -> Color(0xFFE2E8F0)
+        3 -> Color(0xFFD97706)
+        else -> TextSage
+    }
+
+    Surface(
+        color = if (isCurrentUser) EmeraldDarkContainer.copy(alpha = 0.55f) else ForestSurface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isCurrentUser) EmeraldPrimary.copy(alpha = 0.65f) else ForestOutline
+        ),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onClick() }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.width(34.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (rank <= 3) {
+                    Icon(
+                        imageVector = Icons.Rounded.EmojiEvents,
+                        contentDescription = "Platz $rank",
+                        tint = rankColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                } else {
+                    Text(
+                        text = "$rank.",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = rankColor,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                BirdAvatarView(
+                    avatarId = profile.avatarId,
+                    avatarBase64 = profile.avatarBase64,
+                    size = 36.dp,
+                    borderColor = if (rank == 1) CrownGold else EmeraldPrimary
+                )
+                Column {
+                    Text(
+                        text = if (isCurrentUser) "${profile.username} (Du)" else profile.username,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (isFriend && !isCurrentUser) {
+                        Text(
+                            text = "Freund",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldPrimary
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = profile.totalBirds.toString(),
+                style = MaterialTheme.typography.titleSmall,
+                color = TextWhite,
+                modifier = Modifier.width(62.dp)
+            )
+
+            Text(
+                text = profile.totalPoints.toString(),
+                style = MaterialTheme.typography.titleSmall,
+                color = CrownGold,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.width(66.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FriendProfileSheet(
+    profile: PublicBirdProfile,
+    globalRank: Int,
+    isSelf: Boolean,
+    isFriend: Boolean,
+    onAddFriend: () -> Unit,
+    onRemoveFriend: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = ForestSurface,
+        contentColor = TextWhite
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            BirdAvatarView(
+                avatarId = profile.avatarId,
+                avatarBase64 = profile.avatarBase64,
+                size = 84.dp,
+                borderColor = CrownGold
+            )
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = profile.username,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = TextWhite
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = CrownGoldContainer,
+                    border = BorderStroke(1.dp, CrownGold.copy(alpha = 0.6f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WorkspacePremium,
+                            contentDescription = null,
+                            tint = CrownGold,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (globalRank > 0) "Rang #$globalRank · ${profile.totalPoints} Punkte" else "${profile.totalPoints} Punkte",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CrownGold
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    color = ForestElevated,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, ForestOutline),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "${profile.totalBirds}",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = CrownGold
+                        )
+                        Text(
+                            text = "Gezählte Vögel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSage
+                        )
+                    }
+                }
+
+                Surface(
+                    color = ForestElevated,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, ForestOutline),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "${profile.totalSpecies}",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = EmeraldPrimary
+                        )
+                        Text(
+                            text = "Verschiedene Arten",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSage
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                color = ForestElevated,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, ForestOutline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Entdeckungen nach Seltenheit",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextWhite
+                    )
+                    HorizontalDivider(color = ForestOutline)
+                    (1..5).forEach { rarity ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RarityBadge(rarity = rarity, compact = false)
+                            Text(
+                                text = "${profile.speciesCountForRarity(rarity)} Arten · ${profile.birdsCountForRarity(rarity)} Vögel",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextWhite
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!isSelf) {
+                if (isFriend) {
+                    OutlinedButton(
+                        onClick = onRemoveFriend,
+                        border = BorderStroke(1.dp, ErrorCoral.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                    ) {
+                        Icon(Icons.Rounded.PersonRemove, contentDescription = null, tint = ErrorCoral)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Aus Freunden entfernen", color = ErrorCoral)
+                    }
+                } else {
+                    Button(
+                        onClick = onAddFriend,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EmeraldPrimary,
+                            contentColor = ForestDeep
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                    ) {
+                        Icon(Icons.Rounded.PersonAdd, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Als Freund hinzufügen", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+    }
+}

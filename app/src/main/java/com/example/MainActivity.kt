@@ -1,0 +1,574 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.remote.BirdRepository
+import com.example.data.remote.configureAppCheck
+import com.example.data.remote.signOutUser
+import com.example.ui.components.ForestBackdrop
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.BirdRegisterScreen
+import com.example.ui.screens.FriendsLeaderboardScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.PhotosIdentifyScreen
+import com.example.ui.screens.ProfileSetupScreen
+import com.example.ui.theme.EmeraldDarkContainer
+import com.example.ui.theme.EmeraldPrimary
+import com.example.ui.theme.ErrorContainerDark
+import com.example.ui.theme.ErrorCoral
+import com.example.ui.theme.ForestCanopy
+import com.example.ui.theme.ForestDeep
+import com.example.ui.theme.ForestOutline
+import com.example.ui.theme.ForestSurface
+import com.example.ui.theme.MintOnContainer
+import com.example.ui.theme.SaalfeldFlattertTheme
+import com.example.ui.theme.TextSage
+import com.example.ui.theme.TextWhite
+import com.example.ui.viewmodel.PhotoIdentifyViewModel
+import com.example.ui.viewmodel.SaalfeldViewModel
+import com.example.ui.viewmodel.UiState
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+
+enum class MainTab(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+) {
+    HOME(
+        label = "Startseite",
+        selectedIcon = Icons.Rounded.Home,
+        unselectedIcon = Icons.Outlined.Home,
+        testTag = "nav_home"
+    ),
+    FRIENDS(
+        label = "Freunde",
+        selectedIcon = Icons.Rounded.Group,
+        unselectedIcon = Icons.Outlined.Group,
+        testTag = "nav_friends"
+    ),
+    PHOTOS(
+        label = "Fotos",
+        selectedIcon = Icons.Rounded.PhotoCamera,
+        unselectedIcon = Icons.Outlined.PhotoCamera,
+        testTag = "nav_photos"
+    )
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // App Check MUST be configured before Firebase / ViewModels / setContent
+        configureAppCheck(this, intent)
+        enableEdgeToEdge()
+        setContent {
+            SaalfeldFlattertTheme {
+                SaalfeldFlattertApp()
+            }
+        }
+    }
+}
+
+private fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
+    val listener = FirebaseAuth.AuthStateListener { auth ->
+        trySend(auth.currentUser)
+    }
+    addAuthStateListener(listener)
+    awaitClose { removeAuthStateListener(listener) }
+}
+
+@Composable
+private fun SaalfeldFlattertApp() {
+    val authFlow = remember { Firebase.auth.authStateFlow() }
+    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(onAuthSuccess = {})
+        return
+    }
+
+    key(user.uid) {
+        AuthenticatedAppShell(user = user)
+    }
+}
+
+@Composable
+private fun AuthenticatedAppShell(user: FirebaseUser) {
+    val context = LocalContext.current
+    val appContext = context.applicationContext
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val uid = user.uid
+    val email = user.email ?: ""
+
+    val saalfeldViewModel: SaalfeldViewModel = viewModel(
+        key = uid,
+        factory = viewModelFactory {
+            initializer {
+                SaalfeldViewModel(
+                    repository = BirdRepository(appContext),
+                    currentUserId = uid,
+                    currentUserEmail = email,
+                    appContext = appContext
+                )
+            }
+        }
+    )
+    val photoViewModel: PhotoIdentifyViewModel = viewModel(key = uid)
+
+    val accountState by saalfeldViewModel.accountState.collectAsStateWithLifecycle()
+    val personalStats by saalfeldViewModel.personalStats.collectAsStateWithLifecycle()
+    val allBirds by saalfeldViewModel.allBirds.collectAsStateWithLifecycle()
+    val filteredBirds by saalfeldViewModel.filteredBirds.collectAsStateWithLifecycle()
+    val searchQuery by saalfeldViewModel.searchQuery.collectAsStateWithLifecycle()
+    val selectedRarity by saalfeldViewModel.selectedRarity.collectAsStateWithLifecycle()
+    val discoveryFilter by saalfeldViewModel.discoveryFilter.collectAsStateWithLifecycle()
+    val publicProfilesState by saalfeldViewModel.publicProfilesState.collectAsStateWithLifecycle()
+    val friendsState by saalfeldViewModel.friendsState.collectAsStateWithLifecycle()
+    val isBusy by saalfeldViewModel.isBusy.collectAsStateWithLifecycle()
+    val feedbackMessage by saalfeldViewModel.feedbackMessage.collectAsStateWithLifecycle()
+    val profileError by saalfeldViewModel.profileError.collectAsStateWithLifecycle()
+    val photoStage by photoViewModel.stage.collectAsStateWithLifecycle()
+
+    var currentTab by rememberSaveable(uid) { mutableStateOf(MainTab.HOME) }
+    var showRegister by rememberSaveable(uid) { mutableStateOf(false) }
+    var isEditingProfile by rememberSaveable(uid) { mutableStateOf(false) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(feedbackMessage) {
+        val msg = feedbackMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            saalfeldViewModel.clearFeedback()
+        }
+    }
+
+    val speciesCountPerRarity = remember(allBirds) {
+        (1..5).associateWith { rarity -> allBirds.count { it.species.rarity == rarity } }
+    }
+
+    when (val accState = accountState) {
+        UiState.Loading -> {
+            ForestBackdrop {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        CircularProgressIndicator(color = EmeraldPrimary)
+                        Text(
+                            text = "Lade dein Vogelprofil...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSage
+                        )
+                    }
+                }
+            }
+        }
+
+        is UiState.Error -> {
+            ForestBackdrop {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        color = ForestSurface,
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.dp, ErrorCoral.copy(alpha = 0.6f)),
+                        modifier = Modifier.widthIn(max = 460.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Text(
+                                text = "Verbindungsproblem",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = TextWhite
+                            )
+                            Surface(
+                                color = ErrorContainerDark,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = accState.message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextWhite,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                            Button(
+                                onClick = { saalfeldViewModel.syncNow() },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = EmeraldPrimary,
+                                    contentColor = ForestDeep
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                            ) {
+                                Text("Erneut versuchen", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = { signOutUser(credentialManager, scope) },
+                                border = BorderStroke(1.dp, ForestOutline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                            ) {
+                                Text("Abmelden", color = TextSage)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        is UiState.Success -> {
+            val account = accState.data
+            if (account == null || isEditingProfile) {
+                if (isEditingProfile && account != null) {
+                    BackHandler {
+                        saalfeldViewModel.clearProfileError()
+                        isEditingProfile = false
+                    }
+                }
+                ProfileSetupScreen(
+                    initialUsername = account?.username ?: suggestUsername(user.displayName, email),
+                    initialAvatarId = account?.avatarId ?: "kingfisher",
+                    initialAvatarBase64 = account?.avatarBase64,
+                    isSaving = isBusy,
+                    errorMessage = profileError,
+                    isEditingExisting = isEditingProfile && account != null,
+                    onCancelEdit = if (isEditingProfile && account != null) {
+                        {
+                            saalfeldViewModel.clearProfileError()
+                            isEditingProfile = false
+                        }
+                    } else null,
+                    onSave = { username, avatarId, avatarBase64 ->
+                        saalfeldViewModel.saveProfile(
+                            username = username,
+                            avatarId = avatarId,
+                            avatarBase64 = avatarBase64,
+                            onSuccess = {
+                                isEditingProfile = false
+                            }
+                        )
+                    }
+                )
+            } else if (showRegister) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    BirdRegisterScreen(
+                        birds = filteredBirds,
+                        totalCatalogCount = allBirds.size,
+                        searchQuery = searchQuery,
+                        selectedRarity = selectedRarity,
+                        discoveryFilter = discoveryFilter,
+                        onSearchQueryChange = saalfeldViewModel::updateSearchQuery,
+                        onToggleRarity = saalfeldViewModel::toggleRarityFilter,
+                        onDiscoveryFilterChange = saalfeldViewModel::setDiscoveryFilter,
+                        onRequestImage = saalfeldViewModel::requestSpeciesImage,
+                        onRecordSighting = { species, count ->
+                            saalfeldViewModel.recordSighting(
+                                species = species,
+                                count = count,
+                                source = com.example.data.model.SightingSource.REGISTER
+                            )
+                        },
+                        onBack = { showRegister = false }
+                    )
+
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(16.dp)
+                    ) { data ->
+                        SaalfeldSnackbar(data.visuals.message)
+                    }
+                }
+            } else {
+                val profilesList = (publicProfilesState as? UiState.Success)?.data ?: emptyList()
+                val weeklyChampion = remember(profilesList) {
+                    saalfeldViewModel.computeWeeklyChampion(profilesList)
+                }
+                val monthlyChampion = remember(profilesList) {
+                    saalfeldViewModel.computeMonthlyChampion(profilesList)
+                }
+                val yearlyChampion = remember(profilesList) {
+                    saalfeldViewModel.computeYearlyChampion(profilesList)
+                }
+
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val useRail = maxWidth >= 720.dp
+
+                    Scaffold(
+                        containerColor = ForestDeep,
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        snackbarHost = {
+                            SnackbarHost(hostState = snackbarHostState) { data ->
+                                SaalfeldSnackbar(data.visuals.message)
+                            }
+                        },
+                        bottomBar = {
+                            if (!useRail) {
+                                NavigationBar(
+                                    containerColor = ForestCanopy,
+                                    contentColor = TextWhite
+                                ) {
+                                    MainTab.entries.forEach { tab ->
+                                        val selected = currentTab == tab
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = { currentTab = tab },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = tab.label
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = tab.label,
+                                                    style = MaterialTheme.typography.labelMedium
+                                                )
+                                            },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = MintOnContainer,
+                                                selectedTextColor = EmeraldPrimary,
+                                                indicatorColor = EmeraldDarkContainer,
+                                                unselectedIconColor = TextSage,
+                                                unselectedTextColor = TextSage
+                                            ),
+                                            modifier = Modifier.testTag(tab.testTag)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    ) { innerPadding ->
+                        ForestBackdrop {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                if (useRail) {
+                                    NavigationRail(
+                                        containerColor = ForestCanopy,
+                                        contentColor = TextWhite,
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .statusBarsPadding()
+                                            .navigationBarsPadding()
+                                    ) {
+                                        Spacer(modifier = Modifier.height(16.dp))
+                                        MainTab.entries.forEach { tab ->
+                                            val selected = currentTab == tab
+                                            NavigationRailItem(
+                                                selected = selected,
+                                                onClick = { currentTab = tab },
+                                                icon = {
+                                                    Icon(
+                                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                        contentDescription = tab.label
+                                                    )
+                                                },
+                                                label = { Text(tab.label) },
+                                                colors = NavigationRailItemDefaults.colors(
+                                                    selectedIconColor = MintOnContainer,
+                                                    selectedTextColor = EmeraldPrimary,
+                                                    indicatorColor = EmeraldDarkContainer,
+                                                    unselectedIconColor = TextSage,
+                                                    unselectedTextColor = TextSage
+                                                ),
+                                                modifier = Modifier.testTag(tab.testTag)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                val screenPadding = PaddingValues(
+                                    top = innerPadding.calculateTopPadding(),
+                                    bottom = innerPadding.calculateBottomPadding()
+                                )
+
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .statusBarsPadding()
+                                ) {
+                                    when (currentTab) {
+                                        MainTab.HOME -> {
+                                            HomeScreen(
+                                                account = account,
+                                                stats = personalStats,
+                                                totalCatalogSpecies = allBirds.size.coerceAtLeast(340),
+                                                speciesCountPerRarityInCatalog = speciesCountPerRarity,
+                                                onOpenRegister = { showRegister = true },
+                                                onSyncNow = { saalfeldViewModel.syncNow() },
+                                                onEditProfile = {
+                                                    saalfeldViewModel.clearProfileError()
+                                                    isEditingProfile = true
+                                                },
+                                                onSignOut = { signOutUser(credentialManager, scope) },
+                                                contentPadding = screenPadding
+                                            )
+                                        }
+
+                                        MainTab.FRIENDS -> {
+                                            FriendsLeaderboardScreen(
+                                                currentUserId = uid,
+                                                profilesState = publicProfilesState,
+                                                friendsState = friendsState,
+                                                weeklyChampion = weeklyChampion,
+                                                monthlyChampion = monthlyChampion,
+                                                yearlyChampion = yearlyChampion,
+                                                onAddFriend = saalfeldViewModel::addFriend,
+                                                onRemoveFriend = saalfeldViewModel::removeFriend,
+                                                contentPadding = screenPadding
+                                            )
+                                        }
+
+                                        MainTab.PHOTOS -> {
+                                            PhotosIdentifyScreen(
+                                                stage = photoStage,
+                                                allBirds = allBirds,
+                                                onPhotoReady = { bitmap ->
+                                                    photoViewModel.analyzePhoto(bitmap, allBirds)
+                                                },
+                                                onSwitchToManual = photoViewModel::switchToManualPicker,
+                                                onSelectSpeciesManually = { species, prevCount ->
+                                                    photoViewModel.selectSpeciesManually(species, prevCount)
+                                                },
+                                                onConfirmOkay = { species, count, source ->
+                                                    saalfeldViewModel.recordSighting(
+                                                        species = species,
+                                                        count = count,
+                                                        source = source
+                                                    ) {
+                                                        photoViewModel.resetToCamera()
+                                                    }
+                                                },
+                                                onCancel = photoViewModel::resetToCamera,
+                                                contentPadding = screenPadding
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SaalfeldSnackbar(message: String) {
+    Snackbar(
+        containerColor = ForestSurface,
+        contentColor = TextWhite,
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = EmeraldPrimary
+        )
+    }
+}
+
+private fun suggestUsername(displayName: String?, email: String): String {
+    val raw = displayName?.trim()?.takeIf { it.isNotEmpty() }
+        ?: email.substringBefore("@").trim()
+    val cleaned = raw.replace(Regex("\\s+"), " ").take(24)
+    return if (cleaned.length >= 3) cleaned else "Vogelfreund"
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Saalfeld flattert",
+  "description": "Thüringer Vogelzähl-App mit Offline-Register, KI-Fotoerkennung, Freundesystem und Bestenlisten",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

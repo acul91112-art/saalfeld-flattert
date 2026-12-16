@@ -1,0 +1,80 @@
+package com.example.data.remote
+
+import android.util.Log
+import com.example.data.local.BirdDao
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+
+class BirdImageResolver(private val birdDao: BirdDao) {
+    private val memoryCache = ConcurrentHashMap<String, String>()
+    private val failedIds = ConcurrentHashMap.newKeySet<String>()
+    private val networkSemaphore = Semaphore(4)
+
+    suspend fun resolveImageUrl(speciesId: String, scientificName: String, existingUrl: String?): String? {
+        if (!existingUrl.isNullOrBlank()) {
+            memoryCache[speciesId] = existingUrl
+            return existingUrl
+        }
+        memoryCache[speciesId]?.let { return it }
+        if (failedIds.contains(speciesId)) return null
+
+        return networkSemaphore.withPermit {
+            memoryCache[speciesId]?.let { return@withPermit it }
+            val resolved = withContext(Dispatchers.IO) {
+                fetchWikipediaThumbnail("de", scientificName)
+                    ?: fetchWikipediaThumbnail("en", scientificName)
+            }
+            if (!resolved.isNullOrBlank()) {
+                memoryCache[speciesId] = resolved
+                try {
+                    birdDao.updateCachedImageUrl(speciesId, resolved)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not persist cached image URL for $speciesId", e)
+                }
+                resolved
+            } else {
+                failedIds.add(speciesId)
+                null
+            }
+        }
+    }
+
+    private fun fetchWikipediaThumbnail(lang: String, scientificName: String): String? {
+        var connection: HttpURLConnection? = null
+        return try {
+            val encoded = URLEncoder.encode(scientificName.trim().replace(' ', '_'), "UTF-8")
+            val url = URL("https://$lang.wikipedia.org/api/rest_v1/page/summary/$encoded")
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("User-Agent", "SaalfeldFlattert/1.0 (Android; Birdwatching App)")
+                setRequestProperty("Accept", "application/json")
+            }
+            if (connection.responseCode == HttpURLConnection.HTTP_OK) {
+                val body = connection.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(body)
+                val thumb = json.optJSONObject("thumbnail")?.optString("source")
+                val original = json.optJSONObject("originalimage")?.optString("source")
+                thumb?.takeIf { it.startsWith("http") } ?: original?.takeIf { it.startsWith("http") }
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    companion object {
+        private const val TAG = "BirdImageResolver"
+    }
+}

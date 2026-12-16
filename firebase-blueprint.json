@@ -1,0 +1,135 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Privates Benutzerkonto inklusive E-Mail-Adresse (nur für Eigentümer lesbar)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "username": { "type": "string", "description": "Öffentlicher Benutzername (3-24 Zeichen)" },
+        "usernameLower": { "type": "string", "description": "Kleingeschriebener Benutzername für Suche" },
+        "email": { "type": "string", "description": "Private Google-Konto E-Mail" },
+        "avatarId": { "type": "string", "description": "Ausgewählter Vogel-Avatar oder custom" },
+        "avatarBase64": { "type": "string", "description": "Optionales komprimiertes Profilbild als Base64" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server-Zeitstempel" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server-Zeitstempel" }
+      },
+      "required": ["userId", "username", "usernameLower", "email", "avatarId", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Öffentliches Profil ohne PII für Bestenlisten und Freundesvergleiche",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "usernameLower": { "type": "string" },
+        "avatarId": { "type": "string" },
+        "avatarBase64": { "type": "string" },
+        "publicProfile": { "type": "boolean" },
+        "totalBirds": { "type": "integer" },
+        "totalSpecies": { "type": "integer" },
+        "totalPoints": { "type": "integer" },
+        "rarity1Species": { "type": "integer" },
+        "rarity2Species": { "type": "integer" },
+        "rarity3Species": { "type": "integer" },
+        "rarity4Species": { "type": "integer" },
+        "rarity5Species": { "type": "integer" },
+        "rarity1Birds": { "type": "integer" },
+        "rarity2Birds": { "type": "integer" },
+        "rarity3Birds": { "type": "integer" },
+        "rarity4Birds": { "type": "integer" },
+        "rarity5Birds": { "type": "integer" },
+        "weekKey": { "type": "string" },
+        "weekBirds": { "type": "integer" },
+        "weekPoints": { "type": "integer" },
+        "monthKey": { "type": "string" },
+        "monthBirds": { "type": "integer" },
+        "monthPoints": { "type": "integer" },
+        "yearKey": { "type": "string" },
+        "yearBirds": { "type": "integer" },
+        "yearPoints": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "username", "usernameLower", "avatarId", "publicProfile",
+        "totalBirds", "totalSpecies", "totalPoints",
+        "rarity1Species", "rarity2Species", "rarity3Species", "rarity4Species", "rarity5Species",
+        "rarity1Birds", "rarity2Birds", "rarity3Birds", "rarity4Birds", "rarity5Birds",
+        "weekKey", "weekBirds", "weekPoints",
+        "monthKey", "monthBirds", "monthPoints",
+        "yearKey", "yearBirds", "yearPoints",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "SpeciesProgress": {
+      "title": "SpeciesProgress",
+      "description": "Persönlicher Entdeckungsstatus und Zähler pro Vogelart",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "speciesId": { "type": "string" },
+        "rarity": { "type": "integer" },
+        "count": { "type": "integer" },
+        "discovered": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "speciesId", "rarity", "count", "discovered", "createdAt", "updatedAt"]
+    },
+    "Sighting": {
+      "title": "Sighting",
+      "description": "Einzelne Vogelbeobachtung eines Benutzers",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "speciesId": { "type": "string" },
+        "germanName": { "type": "string" },
+        "rarity": { "type": "integer" },
+        "count": { "type": "integer" },
+        "pointsEarned": { "type": "integer" },
+        "source": { "type": "string", "enum": ["REGISTER", "PHOTO_AI", "PHOTO_MANUAL"] },
+        "weekKey": { "type": "string" },
+        "monthKey": { "type": "string" },
+        "yearKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "speciesId", "germanName", "rarity", "count", "pointsEarned", "source", "weekKey", "monthKey", "yearKey", "createdAt"]
+    },
+    "FriendLink": {
+      "title": "FriendLink",
+      "description": "Freundesverknüpfung über UID und Benutzername",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "friendUid": { "type": "string" },
+        "friendUsername": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "friendUid", "friendUsername", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Privates Benutzerkonto mit E-Mail-Adresse"
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Öffentliches Bestenlisten- und Freundesprofil ohne PII"
+    },
+    "/users/{userId}/speciesProgress/{speciesId}": {
+      "schema": { "$ref": "#/entities/SpeciesProgress" },
+      "description": "Persönliche Beobachtungszahlen pro Thüringer Vogelart"
+    },
+    "/users/{userId}/sightings/{sightingId}": {
+      "schema": { "$ref": "#/entities/Sighting" },
+      "description": "Chronologisches Beobachtungsprotokoll"
+    },
+    "/users/{userId}/friends/{friendUid}": {
+      "schema": { "$ref": "#/entities/FriendLink" },
+      "description": "Hinzugefügte Freunde des Benutzers"
+    }
+  }
+}

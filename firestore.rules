@@ -1,0 +1,225 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserAccount(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.username is string && data.username.size() >= 3 && data.username.size() <= 24 &&
+             data.usernameLower is string && data.usernameLower.size() >= 3 && data.usernameLower.size() <= 24 &&
+             data.email is string && data.email.size() <= 160 &&
+             data.avatarId is string && data.avatarId.size() >= 1 && data.avatarId.size() <= 40 &&
+             (!('avatarBase64' in data) || data.avatarBase64 == null || (data.avatarBase64 is string && data.avatarBase64.size() <= 80000)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPublicProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.username is string && data.username.size() >= 3 && data.username.size() <= 24 &&
+             data.usernameLower is string && data.usernameLower.size() >= 3 && data.usernameLower.size() <= 24 &&
+             data.avatarId is string && data.avatarId.size() >= 1 && data.avatarId.size() <= 40 &&
+             (!('avatarBase64' in data) || data.avatarBase64 == null || (data.avatarBase64 is string && data.avatarBase64.size() <= 80000)) &&
+             data.publicProfile is bool && data.publicProfile == true &&
+             data.totalBirds is int && data.totalBirds >= 0 &&
+             data.totalSpecies is int && data.totalSpecies >= 0 &&
+             data.totalPoints is int && data.totalPoints >= 0 &&
+             data.rarity1Species is int && data.rarity1Species >= 0 &&
+             data.rarity2Species is int && data.rarity2Species >= 0 &&
+             data.rarity3Species is int && data.rarity3Species >= 0 &&
+             data.rarity4Species is int && data.rarity4Species >= 0 &&
+             data.rarity5Species is int && data.rarity5Species >= 0 &&
+             data.rarity1Birds is int && data.rarity1Birds >= 0 &&
+             data.rarity2Birds is int && data.rarity2Birds >= 0 &&
+             data.rarity3Birds is int && data.rarity3Birds >= 0 &&
+             data.rarity4Birds is int && data.rarity4Birds >= 0 &&
+             data.rarity5Birds is int && data.rarity5Birds >= 0 &&
+             data.weekKey is string && data.weekKey.size() >= 4 && data.weekKey.size() <= 16 &&
+             data.weekBirds is int && data.weekBirds >= 0 &&
+             data.weekPoints is int && data.weekPoints >= 0 &&
+             data.monthKey is string && data.monthKey.size() >= 4 && data.monthKey.size() <= 16 &&
+             data.monthBirds is int && data.monthBirds >= 0 &&
+             data.monthPoints is int && data.monthPoints >= 0 &&
+             data.yearKey is string && data.yearKey.size() == 4 &&
+             data.yearBirds is int && data.yearBirds >= 0 &&
+             data.yearPoints is int && data.yearPoints >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSpeciesProgress(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.speciesId is string && data.speciesId.size() >= 2 && data.speciesId.size() <= 64 &&
+             data.rarity is int && data.rarity >= 1 && data.rarity <= 5 &&
+             data.count is int && data.count >= 1 && data.count <= 1000000 &&
+             data.discovered is bool && data.discovered == true &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSighting(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.speciesId is string && data.speciesId.size() >= 2 && data.speciesId.size() <= 64 &&
+             data.germanName is string && data.germanName.size() >= 2 && data.germanName.size() <= 80 &&
+             data.rarity is int && data.rarity >= 1 && data.rarity <= 5 &&
+             data.count is int && data.count >= 1 && data.count <= 10000 &&
+             data.pointsEarned is int && data.pointsEarned >= 1 &&
+             data.source in ['REGISTER', 'PHOTO_AI', 'PHOTO_MANUAL'] &&
+             data.weekKey is string && data.weekKey.size() >= 4 && data.weekKey.size() <= 16 &&
+             data.monthKey is string && data.monthKey.size() >= 4 && data.monthKey.size() <= 16 &&
+             data.yearKey is string && data.yearKey.size() == 4 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidFriendLink(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.friendUid is string && isValidId(data.friendUid) &&
+             data.friendUid != request.auth.uid &&
+             data.friendUsername is string && data.friendUsername.size() >= 3 && data.friendUsername.size() <= 24 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // 1. Private user accounts (contains email PII - strictly owner only)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) && isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'username', 'usernameLower', 'email', 'avatarId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'username', 'usernameLower', 'email', 'avatarId', 'avatarBase64', 'createdAt', 'updatedAt']) &&
+                       isValidUserAccount(incoming());
+
+      allow update: if isOwner(userId) && isValidId(userId) &&
+                       isValidUserAccount(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['username', 'usernameLower', 'email', 'avatarId', 'avatarBase64', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 1a. Per-species observation counts
+      match /speciesProgress/{speciesId} {
+        allow get: if isOwner(userId) && isValidId(speciesId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(speciesId) &&
+                         incoming().speciesId == speciesId &&
+                         incoming().keys().hasAll(['userId', 'speciesId', 'rarity', 'count', 'discovered', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'speciesId', 'rarity', 'count', 'discovered', 'createdAt', 'updatedAt']) &&
+                         isValidSpeciesProgress(incoming());
+
+        allow update: if isOwner(userId) && isValidId(speciesId) &&
+                         isValidSpeciesProgress(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().speciesId == existing().speciesId &&
+                         incoming().rarity == existing().rarity &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['count', 'discovered', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(speciesId);
+      }
+
+      // 1b. Chronological sightings log
+      match /sightings/{sightingId} {
+        allow get: if isOwner(userId) && isValidId(sightingId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(sightingId) &&
+                         incoming().keys().hasAll(['userId', 'speciesId', 'germanName', 'rarity', 'count', 'pointsEarned', 'source', 'weekKey', 'monthKey', 'yearKey', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'speciesId', 'germanName', 'rarity', 'count', 'pointsEarned', 'source', 'weekKey', 'monthKey', 'yearKey', 'createdAt']) &&
+                         isValidSighting(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(sightingId);
+      }
+
+      // 1c. Friends list
+      match /friends/{friendUid} {
+        allow get: if isOwner(userId) && isValidId(friendUid);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(friendUid) &&
+                         incoming().friendUid == friendUid &&
+                         incoming().keys().hasAll(['userId', 'friendUid', 'friendUsername', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'friendUid', 'friendUsername', 'createdAt']) &&
+                         isValidFriendLink(incoming()) &&
+                         exists(/databases/$(database)/documents/publicProfiles/$(friendUid));
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(friendUid);
+      }
+    }
+
+    // 2. Public leaderboard & friend discovery profiles (NO PII)
+    match /publicProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && existing().publicProfile == true;
+      allow list: if isSignedIn() && existing().publicProfile == true;
+
+      allow create: if isOwner(userId) && isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'username', 'usernameLower', 'avatarId', 'publicProfile',
+                         'totalBirds', 'totalSpecies', 'totalPoints',
+                         'rarity1Species', 'rarity2Species', 'rarity3Species', 'rarity4Species', 'rarity5Species',
+                         'rarity1Birds', 'rarity2Birds', 'rarity3Birds', 'rarity4Birds', 'rarity5Birds',
+                         'weekKey', 'weekBirds', 'weekPoints',
+                         'monthKey', 'monthBirds', 'monthPoints',
+                         'yearKey', 'yearBirds', 'yearPoints',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'username', 'usernameLower', 'avatarId', 'avatarBase64', 'publicProfile',
+                         'totalBirds', 'totalSpecies', 'totalPoints',
+                         'rarity1Species', 'rarity2Species', 'rarity3Species', 'rarity4Species', 'rarity5Species',
+                         'rarity1Birds', 'rarity2Birds', 'rarity3Birds', 'rarity4Birds', 'rarity5Birds',
+                         'weekKey', 'weekBirds', 'weekPoints',
+                         'monthKey', 'monthBirds', 'monthPoints',
+                         'yearKey', 'yearBirds', 'yearPoints',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidPublicProfile(incoming());
+
+      allow update: if isOwner(userId) && isValidId(userId) &&
+                       isValidPublicProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['username', 'usernameLower', 'avatarId', 'avatarBase64', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'totalBirds', 'totalSpecies', 'totalPoints',
+                           'rarity1Species', 'rarity2Species', 'rarity3Species', 'rarity4Species', 'rarity5Species',
+                           'rarity1Birds', 'rarity2Birds', 'rarity3Birds', 'rarity4Birds', 'rarity5Birds',
+                           'weekKey', 'weekBirds', 'weekPoints',
+                           'monthKey', 'monthBirds', 'monthPoints',
+                           'yearKey', 'yearBirds', 'yearPoints',
+                           'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+  }
+}
