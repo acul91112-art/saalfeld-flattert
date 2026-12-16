@@ -97,6 +97,7 @@ import com.example.ui.viewmodel.PhotoIdentifyViewModel
 import com.example.ui.viewmodel.SaalfeldViewModel
 import com.example.ui.viewmodel.UiState
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -154,6 +155,55 @@ private fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 
 @Composable
 private fun SaalfeldFlattertApp() {
+    val context = LocalContext.current
+    val firebaseReady = remember(context) {
+        try {
+            FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    if (!firebaseReady) {
+        ForestBackdrop {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    color = ForestSurface,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, ErrorCoral.copy(alpha = 0.6f)),
+                    modifier = Modifier.widthIn(max = 460.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Firebase-Konfiguration fehlt",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = TextWhite,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "Diese APK wurde ohne google-services.json gebaut. Hinterlege den Inhalt von app/google-services.json auf GitHub unter Settings -> Secrets -> Actions als GOOGLE_SERVICES_JSON und starte den Build dort neu.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSage,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
     val authFlow = remember { Firebase.auth.authStateFlow() }
     val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
 
