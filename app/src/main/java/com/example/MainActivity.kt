@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -133,6 +134,7 @@ enum class MainTab(
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        installCrashDiagnosticHandler(applicationContext)
         super.onCreate(savedInstanceState)
         // App Check MUST be configured before Firebase / ViewModels / setContent
         configureAppCheck(this, intent)
@@ -142,6 +144,42 @@ class MainActivity : ComponentActivity() {
                 SaalfeldFlattertApp()
             }
         }
+    }
+}
+
+private const val CRASH_PREFS = "saalfeld_crash_prefs"
+private const val CRASH_KEY = "last_crash"
+private var crashHandlerInstalled = false
+
+private fun installCrashDiagnosticHandler(appContext: Context) {
+    if (crashHandlerInstalled) return
+    crashHandlerInstalled = true
+    val previous = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+        try {
+            val summary = buildString {
+                append(throwable.javaClass.simpleName)
+                append(": ")
+                append(throwable.message ?: "Unbekannter Fehler")
+                val topFrames = throwable.stackTrace.take(6).joinToString("\n") { "  at $it" }
+                if (topFrames.isNotEmpty()) {
+                    append("\n")
+                    append(topFrames)
+                }
+                throwable.cause?.let { c ->
+                    append("\nCause: ")
+                    append(c.javaClass.simpleName)
+                    append(": ")
+                    append(c.message ?: "")
+                }
+            }.take(1800)
+            appContext.getSharedPreferences(CRASH_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(CRASH_KEY, summary)
+                .commit()
+        } catch (_: Throwable) {
+        }
+        previous?.uncaughtException(thread, throwable)
     }
 }
 
@@ -156,10 +194,74 @@ private fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 @Composable
 private fun SaalfeldFlattertApp() {
     val context = LocalContext.current
+    var previousCrash by remember(context) {
+        mutableStateOf(
+            context.getSharedPreferences(CRASH_PREFS, Context.MODE_PRIVATE)
+                .getString(CRASH_KEY, null)
+        )
+    }
+
+    if (!previousCrash.isNullOrBlank()) {
+        ForestBackdrop {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    color = ForestSurface,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, ErrorCoral.copy(alpha = 0.6f)),
+                    modifier = Modifier.widthIn(max = 480.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Startfehler erkannt",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = TextWhite,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = previousCrash ?: "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSage
+                        )
+                        Button(
+                            onClick = {
+                                context.getSharedPreferences(CRASH_PREFS, Context.MODE_PRIVATE)
+                                    .edit()
+                                    .remove(CRASH_KEY)
+                                    .apply()
+                                previousCrash = null
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EmeraldPrimary,
+                                contentColor = ForestDeep
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            Text("Neu versuchen", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
     val firebaseReady = remember(context) {
         try {
             FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             false
         }
     }
@@ -204,8 +306,19 @@ private fun SaalfeldFlattertApp() {
         return
     }
 
-    val authFlow = remember { Firebase.auth.authStateFlow() }
-    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    val authInstance = remember {
+        try {
+            Firebase.auth
+        } catch (_: Throwable) {
+            null
+        }
+    }
+    if (authInstance == null) {
+        return
+    }
+
+    val authFlow = remember(authInstance) { authInstance.authStateFlow() }
+    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = authInstance.currentUser)
 
     val user = currentUser
     if (user == null) {
