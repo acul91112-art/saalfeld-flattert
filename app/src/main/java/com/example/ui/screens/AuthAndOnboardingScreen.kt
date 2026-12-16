@@ -244,8 +244,13 @@ fun AuthScreen(
                                 authError = msg
                             },
                             scope = scope,
-                            onAuthCancelled = {
+                            onAuthCancelled = { reason ->
                                 isSigningIn = false
+                                authError = if (!reason.isNullOrBlank()) {
+                                    "Google-Anmeldung abgebrochen ($reason). Bitte prüfe, ob ein Google-Konto aktiv ist."
+                                } else {
+                                    "Google-Anmeldung wurde geschlossen. Bitte prüfe, ob ein Google-Konto auf dem Gerät angemeldet ist."
+                                }
                             }
                         )
                     },
