@@ -359,18 +359,9 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
 
     val accountState by saalfeldViewModel.accountState.collectAsStateWithLifecycle()
     val accountLoadingStep by saalfeldViewModel.accountLoadingStep.collectAsStateWithLifecycle()
-    val personalStats by saalfeldViewModel.personalStats.collectAsStateWithLifecycle()
-    val allBirds by saalfeldViewModel.allBirds.collectAsStateWithLifecycle()
-    val filteredBirds by saalfeldViewModel.filteredBirds.collectAsStateWithLifecycle()
-    val searchQuery by saalfeldViewModel.searchQuery.collectAsStateWithLifecycle()
-    val selectedRarity by saalfeldViewModel.selectedRarity.collectAsStateWithLifecycle()
-    val discoveryFilter by saalfeldViewModel.discoveryFilter.collectAsStateWithLifecycle()
-    val publicProfilesState by saalfeldViewModel.publicProfilesState.collectAsStateWithLifecycle()
-    val friendsState by saalfeldViewModel.friendsState.collectAsStateWithLifecycle()
     val isBusy by saalfeldViewModel.isBusy.collectAsStateWithLifecycle()
     val feedbackMessage by saalfeldViewModel.feedbackMessage.collectAsStateWithLifecycle()
     val profileError by saalfeldViewModel.profileError.collectAsStateWithLifecycle()
-    val photoStage by photoViewModel.stage.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable(uid) { mutableStateOf(MainTab.HOME) }
     var showRegister by rememberSaveable(uid) { mutableStateOf(false) }
@@ -384,10 +375,6 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
             snackbarHostState.showSnackbar(msg)
             saalfeldViewModel.clearFeedback()
         }
-    }
-
-    val speciesCountPerRarity = remember(allBirds) {
-        (1..5).associateWith { rarity -> allBirds.count { it.species.rarity == rarity } }
     }
 
     when (val accState = accountState) {
@@ -541,6 +528,11 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
                     }
                 )
             } else if (showRegister) {
+                val allBirds by saalfeldViewModel.allBirds.collectAsStateWithLifecycle()
+                val filteredBirds by saalfeldViewModel.filteredBirds.collectAsStateWithLifecycle()
+                val searchQuery by saalfeldViewModel.searchQuery.collectAsStateWithLifecycle()
+                val selectedRarity by saalfeldViewModel.selectedRarity.collectAsStateWithLifecycle()
+                val discoveryFilter by saalfeldViewModel.discoveryFilter.collectAsStateWithLifecycle()
                 Box(modifier = Modifier.fillMaxSize()) {
                     BirdRegisterScreen(
                         birds = filteredBirds,
@@ -573,6 +565,14 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
                     }
                 }
             } else {
+                val personalStats by saalfeldViewModel.personalStats.collectAsStateWithLifecycle()
+                val allBirds by saalfeldViewModel.allBirds.collectAsStateWithLifecycle()
+                val publicProfilesState by saalfeldViewModel.publicProfilesState.collectAsStateWithLifecycle()
+                val friendsState by saalfeldViewModel.friendsState.collectAsStateWithLifecycle()
+                val photoStage by photoViewModel.stage.collectAsStateWithLifecycle()
+                val speciesCountPerRarity = remember(allBirds) {
+                    (1..5).associateWith { rarity -> allBirds.count { it.species.rarity == rarity } }
+                }
                 val profilesList = (publicProfilesState as? UiState.Success)?.data ?: emptyList()
                 val weeklyChampion = remember(profilesList) {
                     saalfeldViewModel.computeWeeklyChampion(profilesList)

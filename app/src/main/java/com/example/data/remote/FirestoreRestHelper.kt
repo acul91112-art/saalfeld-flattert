@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import android.util.Log
 import com.example.data.model.UserAccount
+import com.google.android.gms.tasks.Task
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
@@ -9,7 +10,6 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,6 +27,62 @@ internal sealed interface RestAccountResult {
 }
 
 private val restExecutor = Executors.newCachedThreadPool()
+
+internal suspend fun <T> awaitTaskSafely(
+    timeoutMs: Long,
+    taskProvider: () -> Task<T>
+): Result<T> {
+    return try {
+        val value = withTimeout(timeoutMs) {
+            suspendCancellableCoroutine<T> { cont ->
+                val future = restExecutor.submit {
+                    try {
+                        val task = taskProvider()
+                        task.addOnCompleteListener(restExecutor) { completed ->
+                            if (!cont.isActive) return@addOnCompleteListener
+                            when {
+                                completed.isSuccessful -> {
+                                    @Suppress("UNCHECKED_CAST")
+                                    cont.resume(completed.result as T)
+                                }
+                                completed.isCanceled -> {
+                                    cont.resumeWith(
+                                        Result.failure(
+                                            IllegalStateException("Firebase-Anfrage wurde abgebrochen.")
+                                        )
+                                    )
+                                }
+                                else -> {
+                                    cont.resumeWith(
+                                        Result.failure(
+                                            completed.exception
+                                                ?: IllegalStateException("Unbekannter Firebase-Fehler.")
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        if (cont.isActive) {
+                            cont.resumeWith(Result.failure(t))
+                        }
+                    }
+                }
+                cont.invokeOnCancellation {
+                    future.cancel(true)
+                }
+            }
+        }
+        Result.success(value)
+    } catch (e: TimeoutCancellationException) {
+        currentCoroutineContext().ensureActive()
+        Result.failure(e)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (t: Throwable) {
+        Result.failure(t)
+    }
+}
 
 private suspend fun executeHttpWithHardTimeout(
     timeoutMs: Long,
@@ -74,14 +130,18 @@ internal suspend fun fetchUserAccountViaRest(
             ?: return RestAccountResult.Error("Firebase Project-ID fehlt.")
 
         onStep("3/4 Hole Anmelde-Token...")
-        val idToken = try {
-            withTimeout(4_000L) {
-                user.getIdToken(false).await().token
+        val tokenResult = awaitTaskSafely(4_000L) { user.getIdToken(false) }
+        val idToken = tokenResult.fold(
+            onSuccess = { it.token },
+            onFailure = { err ->
+                if (err is TimeoutCancellationException) {
+                    return RestAccountResult.Error("Auth-Token konnte nicht innerhalb von 4 s geladen werden.")
+                }
+                return RestAccountResult.Error(
+                    "Auth-Token-Fehler: ${err.localizedMessage ?: err.javaClass.simpleName}"
+                )
             }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            return RestAccountResult.Error("Auth-Token konnte nicht innerhalb von 4 s geladen werden.")
-        } ?: return RestAccountResult.Error("Kein Firebase Auth-Token erhalten.")
+        ) ?: return RestAccountResult.Error("Kein Firebase Auth-Token erhalten.")
 
         val encProject = URLEncoder.encode(projectId, "UTF-8")
         val encDb = URLEncoder.encode(databaseId, "UTF-8")
@@ -187,9 +247,9 @@ internal suspend fun saveProfileViaRest(
         val projectId = FirebaseApp.getInstance().options.projectId
             ?.takeIf { it.isNotBlank() }
             ?: return Result.failure(IllegalStateException("Firebase Project-ID fehlt."))
-        val idToken = withTimeout(4_000L) {
-            user.getIdToken(false).await().token
-        } ?: return Result.failure(IllegalStateException("Kein Auth-Token erhalten."))
+        val idToken = awaitTaskSafely(4_000L) { user.getIdToken(false) }
+            .getOrElse { err -> return Result.failure(err) }
+            .token ?: return Result.failure(IllegalStateException("Kein Auth-Token erhalten."))
 
         val encProject = URLEncoder.encode(projectId, "UTF-8")
         val encDb = URLEncoder.encode(databaseId, "UTF-8")

@@ -19,6 +19,9 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -64,6 +67,7 @@ class SaalfeldViewModel(
     val accountState: StateFlow<UiState<UserAccount?>> = _accountState.asStateFlow()
 
     private var accountLoadJob: Job? = null
+    private var accountWatchdogJob: Job? = null
     private var accountSnapshotJob: Job? = null
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -197,31 +201,55 @@ class SaalfeldViewModel(
         loadAccountNow()
         viewModelScope.launch {
             SaalfeldDatabase.ensureCatalogSeeded(appCtx)
-            repository.syncProgressFromCloud(currentUserId)
         }
     }
 
     private fun loadAccountNow() {
         accountLoadJob?.cancel()
+        accountWatchdogJob?.cancel()
         accountSnapshotJob?.cancel()
         _accountState.value = UiState.Loading
+        accountWatchdogJob = viewModelScope.launch {
+            delay(18_000L)
+            if (_accountState.value is UiState.Loading) {
+                _accountState.value = UiState.Error(
+                    "Zeitüberschreitung bei Schritt „${repository.accountLoadingStep.value}“. Bitte Internetverbindung prüfen und erneut versuchen."
+                )
+                accountLoadJob?.cancel()
+            }
+        }
         accountLoadJob = viewModelScope.launch {
-            val result = repository.loadInitialUserAccount(currentUserId)
-            result.onSuccess { account ->
-                _accountState.value = UiState.Success(account)
-                accountSnapshotJob = viewModelScope.launch {
-                    repository.observeUserAccountSnapshots(currentUserId).collect { liveAccount ->
-                        if (liveAccount != null) {
-                            _accountState.value = UiState.Success(liveAccount)
+            try {
+                val result = repository.loadInitialUserAccount(currentUserId)
+                accountWatchdogJob?.cancel()
+                result.onSuccess { account ->
+                    _accountState.value = UiState.Success(account)
+                    if (account != null) {
+                        launch {
+                            repository.syncProgressFromCloud(currentUserId)
                         }
                     }
+                    accountSnapshotJob = viewModelScope.launch {
+                        repository.observeUserAccountSnapshots(currentUserId).collect { liveAccount ->
+                            if (liveAccount != null) {
+                                _accountState.value = UiState.Success(liveAccount)
+                            }
+                        }
+                    }
+                }.onFailure { error ->
+                    val firestoreError = unwrapFirestoreError(error)
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error loading user account", rootError)
+                    _accountState.value = UiState.Error(
+                        rootError.message ?: "Konto konnte nicht geladen werden."
+                    )
                 }
-            }.onFailure { error ->
-                val firestoreError = unwrapFirestoreError(error)
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Error loading user account", rootError)
+            } catch (t: Throwable) {
+                accountWatchdogJob?.cancel()
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Unexpected throwable loading account", t)
                 _accountState.value = UiState.Error(
-                    rootError.message ?: "Konto konnte nicht geladen werden."
+                    t.localizedMessage ?: "Konto konnte nicht geladen werden (${t.javaClass.simpleName})."
                 )
             }
         }
@@ -250,9 +278,6 @@ class SaalfeldViewModel(
     fun retryLoadAccount() {
         accountReloadTrigger.value += 1
         loadAccountNow()
-        viewModelScope.launch {
-            repository.syncProgressFromCloud(currentUserId)
-        }
     }
 
     fun requestSpeciesImage(species: BirdSpecies) {
