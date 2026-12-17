@@ -57,6 +57,7 @@ class SaalfeldViewModel(
     private val appCtx = appContext.applicationContext
 
     private val accountReloadTrigger = MutableStateFlow(0)
+    val accountLoadingStep: StateFlow<String> = repository.accountLoadingStep
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val accountState: StateFlow<UiState<UserAccount?>> = accountReloadTrigger

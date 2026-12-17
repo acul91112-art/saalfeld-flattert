@@ -358,6 +358,7 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
     val photoViewModel: PhotoIdentifyViewModel = viewModel(key = uid)
 
     val accountState by saalfeldViewModel.accountState.collectAsStateWithLifecycle()
+    val accountLoadingStep by saalfeldViewModel.accountLoadingStep.collectAsStateWithLifecycle()
     val personalStats by saalfeldViewModel.personalStats.collectAsStateWithLifecycle()
     val allBirds by saalfeldViewModel.allBirds.collectAsStateWithLifecycle()
     val filteredBirds by saalfeldViewModel.filteredBirds.collectAsStateWithLifecycle()
@@ -421,6 +422,12 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
                                 text = "Verbinde mit Cloud-Datenbank... ($elapsedSeconds s)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSage.copy(alpha = 0.85f),
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = accountLoadingStep,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSage.copy(alpha = 0.7f),
                                 textAlign = TextAlign.Center
                             )
                             OutlinedButton(

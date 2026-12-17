@@ -4,14 +4,21 @@ import android.util.Log
 import com.example.data.model.UserAccount
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
 
 internal sealed interface RestAccountResult {
     data class Found(val account: UserAccount) : RestAccountResult
@@ -19,19 +26,62 @@ internal sealed interface RestAccountResult {
     data class Error(val message: String) : RestAccountResult
 }
 
+private val restExecutor = Executors.newCachedThreadPool()
+
+private suspend fun executeHttpWithHardTimeout(
+    timeoutMs: Long,
+    block: (onConnectionCreated: (HttpURLConnection) -> Unit) -> Pair<Int, String>
+): Pair<Int, String> {
+    val activeConn = AtomicReference<HttpURLConnection?>(null)
+    return withTimeout(timeoutMs) {
+        suspendCancellableCoroutine { cont ->
+            val future = restExecutor.submit {
+                try {
+                    val result = block { conn ->
+                        activeConn.set(conn)
+                        if (cont.isCancelled) {
+                            runCatching { conn.disconnect() }
+                        }
+                    }
+                    if (cont.isActive) {
+                        cont.resume(result)
+                    }
+                } catch (t: Throwable) {
+                    if (cont.isActive) {
+                        cont.resumeWith(Result.failure(t))
+                    }
+                }
+            }
+            cont.invokeOnCancellation {
+                future.cancel(true)
+                runCatching { activeConn.get()?.disconnect() }
+            }
+        }
+    }
+}
+
 internal suspend fun fetchUserAccountViaRest(
     auth: FirebaseAuth,
     databaseId: String,
-    userId: String
-): RestAccountResult = withContext(Dispatchers.IO) {
-    try {
+    userId: String,
+    onStep: (String) -> Unit = {}
+): RestAccountResult {
+    return try {
         val user = auth.currentUser
-            ?: return@withContext RestAccountResult.Error("Nicht bei Google/Firebase angemeldet.")
+            ?: return RestAccountResult.Error("Nicht bei Google/Firebase angemeldet.")
         val projectId = FirebaseApp.getInstance().options.projectId
             ?.takeIf { it.isNotBlank() }
-            ?: return@withContext RestAccountResult.Error("Firebase Project-ID fehlt.")
-        val idToken = user.getIdToken(false).await().token
-            ?: return@withContext RestAccountResult.Error("Kein Firebase Auth-Token erhalten.")
+            ?: return RestAccountResult.Error("Firebase Project-ID fehlt.")
+
+        onStep("3/4 Hole Anmelde-Token...")
+        val idToken = try {
+            withTimeout(4_000L) {
+                user.getIdToken(false).await().token
+            }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            return RestAccountResult.Error("Auth-Token konnte nicht innerhalb von 4 s geladen werden.")
+        } ?: return RestAccountResult.Error("Kein Firebase Auth-Token erhalten.")
 
         val encProject = URLEncoder.encode(projectId, "UTF-8")
         val encDb = URLEncoder.encode(databaseId, "UTF-8")
@@ -39,63 +89,77 @@ internal suspend fun fetchUserAccountViaRest(
         val endpoint =
             "https://firestore.googleapis.com/v1/projects/$encProject/databases/$encDb/documents/users/$encUid"
 
-        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 6_000
-            readTimeout = 6_000
-            setRequestProperty("Authorization", "Bearer $idToken")
-            setRequestProperty("Accept", "application/json")
-        }
-        try {
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-
-            if (code == 200) {
-                val root = JSONObject(body)
-                val fields = root.optJSONObject("fields")
-                    ?: return@withContext RestAccountResult.NotFound
-                fun str(key: String): String =
-                    fields.optJSONObject(key)?.optString("stringValue", "") ?: ""
-                val username = str("username")
-                if (username.isBlank()) {
-                    return@withContext RestAccountResult.NotFound
+        onStep("4/4 Direkte Cloud-Abfrage (HTTPS)...")
+        val (code, body) = try {
+            executeHttpWithHardTimeout(5_500L) { registerConn ->
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 5_000
+                    readTimeout = 5_000
+                    setRequestProperty("Authorization", "Bearer $idToken")
+                    setRequestProperty("Accept", "application/json")
                 }
-                val avatarBase64 = fields.optJSONObject("avatarBase64")
-                    ?.optString("stringValue", "")
-                    ?.takeIf { it.isNotBlank() }
-                return@withContext RestAccountResult.Found(
-                    UserAccount(
-                        docId = userId,
-                        userId = str("userId").ifBlank { userId },
-                        username = username,
-                        usernameLower = str("usernameLower").ifBlank { username.lowercase() },
-                        email = str("email"),
-                        avatarId = str("avatarId").ifBlank { "kingfisher" },
-                        avatarBase64 = avatarBase64
-                    )
+                registerConn(conn)
+                try {
+                    val status = conn.responseCode
+                    val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+                    val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    status to text
+                } finally {
+                    conn.disconnect()
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            return RestAccountResult.Error(
+                "Cloud-Server (HTTPS) antwortet nach 5 s nicht. Bitte WLAN/Mobilfunk oder VPN/Adblocker prüfen."
+            )
+        }
+
+        if (code == 200) {
+            val root = JSONObject(body)
+            val fields = root.optJSONObject("fields")
+                ?: return RestAccountResult.NotFound
+            fun str(key: String): String =
+                fields.optJSONObject(key)?.optString("stringValue", "") ?: ""
+            val username = str("username")
+            if (username.isBlank()) {
+                return RestAccountResult.NotFound
+            }
+            val avatarBase64 = fields.optJSONObject("avatarBase64")
+                ?.optString("stringValue", "")
+                ?.takeIf { it.isNotBlank() }
+            return RestAccountResult.Found(
+                UserAccount(
+                    docId = userId,
+                    userId = str("userId").ifBlank { userId },
+                    username = username,
+                    usernameLower = str("usernameLower").ifBlank { username.lowercase() },
+                    email = str("email"),
+                    avatarId = str("avatarId").ifBlank { "kingfisher" },
+                    avatarBase64 = avatarBase64
+                )
+            )
+        }
+
+        if (code == 404) {
+            val lower = body.lowercase()
+            if (lower.contains("database") && lower.contains("does not exist")) {
+                return RestAccountResult.Error(
+                    "Cloud-Datenbank ($databaseId) nicht gefunden (404)."
                 )
             }
-
-            if (code == 404) {
-                val lower = body.lowercase()
-                if (lower.contains("database") && lower.contains("does not exist")) {
-                    return@withContext RestAccountResult.Error(
-                        "Cloud-Datenbank ($databaseId) nicht gefunden (404)."
-                    )
-                }
-                return@withContext RestAccountResult.NotFound
-            }
-
-            val errMsg = runCatching {
-                JSONObject(body).optJSONObject("error")?.optString("message")
-            }.getOrNull()?.takeIf { it.isNotBlank() } ?: body.take(180)
-
-            Log.w("FirestoreRest", "REST GET users/$userId failed HTTP $code: $errMsg")
-            RestAccountResult.Error("Cloud-Fehler ($code): $errMsg")
-        } finally {
-            conn.disconnect()
+            return RestAccountResult.NotFound
         }
+
+        val errMsg = runCatching {
+            JSONObject(body).optJSONObject("error")?.optString("message")
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: body.take(180)
+
+        Log.w("FirestoreRest", "REST GET users/$userId failed HTTP $code: $errMsg")
+        RestAccountResult.Error("Cloud-Fehler ($code): $errMsg")
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         Log.w("FirestoreRest", "REST GET users/$userId exception", e)
         RestAccountResult.Error(
@@ -116,15 +180,16 @@ internal suspend fun saveProfileViaRest(
     weekKey: String,
     monthKey: String,
     yearKey: String
-): Result<Unit> = withContext(Dispatchers.IO) {
-    try {
+): Result<Unit> {
+    return try {
         val user = auth.currentUser
-            ?: return@withContext Result.failure(IllegalStateException("Nicht angemeldet."))
+            ?: return Result.failure(IllegalStateException("Nicht angemeldet."))
         val projectId = FirebaseApp.getInstance().options.projectId
             ?.takeIf { it.isNotBlank() }
-            ?: return@withContext Result.failure(IllegalStateException("Firebase Project-ID fehlt."))
-        val idToken = user.getIdToken(false).await().token
-            ?: return@withContext Result.failure(IllegalStateException("Kein Auth-Token erhalten."))
+            ?: return Result.failure(IllegalStateException("Firebase Project-ID fehlt."))
+        val idToken = withTimeout(4_000L) {
+            user.getIdToken(false).await().token
+        } ?: return Result.failure(IllegalStateException("Kein Auth-Token erhalten."))
 
         val encProject = URLEncoder.encode(projectId, "UTF-8")
         val encDb = URLEncoder.encode(databaseId, "UTF-8")
@@ -176,7 +241,7 @@ internal suspend fun saveProfileViaRest(
             put("yearPoints", intField(0))
         }
 
-        fun timestampTransforms(docPath: String) = JSONArray().apply {
+        fun timestampTransforms() = JSONArray().apply {
             put(JSONObject().put("fieldPath", "createdAt").put("setToServerValue", "REQUEST_TIME"))
             put(JSONObject().put("fieldPath", "updatedAt").put("setToServerValue", "REQUEST_TIME"))
         }
@@ -185,13 +250,13 @@ internal suspend fun saveProfileViaRest(
             put(
                 JSONObject().apply {
                     put("update", JSONObject().put("name", userDocName).put("fields", userFields))
-                    put("updateTransforms", timestampTransforms(userDocName))
+                    put("updateTransforms", timestampTransforms())
                 }
             )
             put(
                 JSONObject().apply {
                     put("update", JSONObject().put("name", publicDocName).put("fields", publicFields))
-                    put("updateTransforms", timestampTransforms(publicDocName))
+                    put("updateTransforms", timestampTransforms())
                 }
             )
         }
@@ -199,30 +264,41 @@ internal suspend fun saveProfileViaRest(
         val payload = JSONObject().put("writes", writes).toString()
         val endpoint =
             "https://firestore.googleapis.com/v1/projects/$encProject/databases/$encDb/documents:commit"
-        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 8_000
-            readTimeout = 8_000
-            doOutput = true
-            setRequestProperty("Authorization", "Bearer $idToken")
-            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-        }
-        try {
-            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code in 200..299) {
-                Result.success(Unit)
-            } else {
-                val errMsg = runCatching {
-                    JSONObject(body).optJSONObject("error")?.optString("message")
-                }.getOrNull()?.takeIf { it.isNotBlank() } ?: body.take(180)
-                Result.failure(IllegalStateException("Profil-Speicherfehler ($code): $errMsg"))
+
+        val (code, body) = executeHttpWithHardTimeout(8_000L) { registerConn ->
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 7_000
+                readTimeout = 7_000
+                doOutput = true
+                setRequestProperty("Authorization", "Bearer $idToken")
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
-        } finally {
-            conn.disconnect()
+            registerConn(conn)
+            try {
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                val status = conn.responseCode
+                val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+                val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                status to text
+            } finally {
+                conn.disconnect()
+            }
         }
+
+        if (code in 200..299) {
+            Result.success(Unit)
+        } else {
+            val errMsg = runCatching {
+                JSONObject(body).optJSONObject("error")?.optString("message")
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: body.take(180)
+            Result.failure(IllegalStateException("Profil-Speicherfehler ($code): $errMsg"))
+        }
+    } catch (e: TimeoutCancellationException) {
+        currentCoroutineContext().ensureActive()
+        Result.failure(IllegalStateException("Zeitüberschreitung beim Speichern per HTTPS."))
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         Result.failure(e)
     }

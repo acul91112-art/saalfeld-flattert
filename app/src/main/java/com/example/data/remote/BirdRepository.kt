@@ -30,6 +30,9 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
@@ -71,6 +74,9 @@ class BirdRepository(
     )
 
     private val syncMutex = Mutex()
+
+    private val _accountLoadingStep = MutableStateFlow("1/4 Prüfe Sitzung...")
+    val accountLoadingStep: StateFlow<String> = _accountLoadingStep.asStateFlow()
 
     private fun requireUserId(): String {
         return auth.currentUser?.uid
@@ -135,12 +141,14 @@ class BirdRepository(
     }
 
     fun observeUserAccount(userId: String): Flow<UserAccount?> = flow {
+        _accountLoadingStep.value = "1/4 Prüfe Sitzung..."
         val uid = requireUserId()
         check(uid == userId) { "Sitzungs-UID stimmt nicht überein." }
         val docRef = db.collection("users").document(userId)
 
         var emittedInitial = false
         try {
+            _accountLoadingStep.value = "2/4 Prüfe lokalen Speicher..."
             val cacheSnap = withTimeoutOrNull(CACHE_FETCH_TIMEOUT_MS) {
                 docRef.get(Source.CACHE).await()
             }
@@ -162,6 +170,7 @@ class BirdRepository(
 
         if (!emittedInitial) {
             try {
+                _accountLoadingStep.value = "2/4 Frage Cloud-Datenbank (SDK)..."
                 val serverSnap = withTimeout(CLOUD_FETCH_TIMEOUT_MS) {
                     docRef.get(Source.SERVER).await()
                 }
@@ -176,7 +185,13 @@ class BirdRepository(
                 currentCoroutineContext().ensureActive()
                 Log.w(TAG, "Firestore SDK timed out; falling back to REST for users/$userId", e)
                 if (databaseId.isNotBlank()) {
-                    when (val rest = fetchUserAccountViaRest(auth, databaseId, userId)) {
+                    val rest = fetchUserAccountViaRest(
+                        auth = auth,
+                        databaseId = databaseId,
+                        userId = userId,
+                        onStep = { step -> _accountLoadingStep.value = step }
+                    )
+                    when (rest) {
                         is RestAccountResult.Found -> {
                             emit(rest.account)
                             emittedInitial = true
@@ -206,7 +221,13 @@ class BirdRepository(
                     .filterIsInstance<FirebaseFirestoreException>()
                     .any { it.code == FirebaseFirestoreException.Code.UNAVAILABLE }
                 if (isUnavailable && databaseId.isNotBlank()) {
-                    when (val rest = fetchUserAccountViaRest(auth, databaseId, userId)) {
+                    val rest = fetchUserAccountViaRest(
+                        auth = auth,
+                        databaseId = databaseId,
+                        userId = userId,
+                        onStep = { step -> _accountLoadingStep.value = step }
+                    )
+                    when (rest) {
                         is RestAccountResult.Found -> {
                             emit(rest.account)
                             emittedInitial = true
