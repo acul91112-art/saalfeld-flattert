@@ -23,8 +23,12 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -34,6 +38,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 import java.util.Locale
 import java.util.UUID
 
@@ -130,6 +135,54 @@ class BirdRepository(
         val uid = requireUserId()
         check(uid == userId) { "Sitzungs-UID stimmt nicht überein." }
         val docRef = db.collection("users").document(userId)
+
+        var emittedInitial = false
+        try {
+            val cacheSnap = docRef.get(Source.CACHE).await()
+            if (cacheSnap.exists()) {
+                val cached = cacheSnap.toObject(
+                    UserAccount::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+                if (cached != null) {
+                    emit(cached)
+                    emittedInitial = true
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Cache miss or unavailable; proceed to server lookup.
+        }
+
+        if (!emittedInitial) {
+            try {
+                val serverSnap = withTimeout(CLOUD_FETCH_TIMEOUT_MS) {
+                    docRef.get(Source.SERVER).await()
+                }
+                emit(
+                    serverSnap.toObject(
+                        UserAccount::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                )
+                emittedInitial = true
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                val timeoutError = IllegalStateException(
+                    "Zeitüberschreitung beim Laden deines Cloud-Profils (12 s). Bitte Internetverbindung prüfen und erneut versuchen.",
+                    e
+                )
+                handleFirestoreError(timeoutError, OperationType.GET, docRef.path)
+                throw timeoutError
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.GET, docRef.path)
+                throw e
+            }
+        }
+
         emitAll(
             docRef.snapshots()
                 .map { snapshot ->
@@ -147,7 +200,9 @@ class BirdRepository(
                     if (exceptionToLog != null && auth.currentUser?.uid == uid) {
                         handleFirestoreError(exceptionToLog, OperationType.GET, docRef.path)
                     }
-                    throw error
+                    if (!emittedInitial) {
+                        throw error
+                    }
                 }
         )
     }
@@ -156,6 +211,45 @@ class BirdRepository(
         val uid = requireUserId()
         check(uid == userId) { "Sitzungs-UID stimmt nicht überein." }
         val docRef = db.collection("publicProfiles").document(userId)
+
+        var emittedInitial = false
+        try {
+            val cacheSnap = docRef.get(Source.CACHE).await()
+            if (cacheSnap.exists()) {
+                emit(
+                    cacheSnap.toObject(
+                        PublicBirdProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                )
+                emittedInitial = true
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+
+        if (!emittedInitial) {
+            try {
+                val serverSnap = withTimeout(CLOUD_FETCH_TIMEOUT_MS) {
+                    docRef.get(Source.SERVER).await()
+                }
+                emit(
+                    serverSnap.toObject(
+                        PublicBirdProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                )
+                emittedInitial = true
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.GET, docRef.path)
+            }
+        }
+
         emitAll(
             docRef.snapshots()
                 .map { snapshot ->
@@ -173,7 +267,9 @@ class BirdRepository(
                     if (exceptionToLog != null && auth.currentUser?.uid == uid) {
                         handleFirestoreError(exceptionToLog, OperationType.GET, docRef.path)
                     }
-                    throw error
+                    if (!emittedInitial) {
+                        throw error
+                    }
                 }
         )
     }
@@ -181,11 +277,57 @@ class BirdRepository(
     fun observePublicProfiles(): Flow<List<PublicBirdProfile>> = flow {
         val uid = requireUserId()
         val path = "publicProfiles"
+        val query = db.collection(path)
+            .whereEqualTo("publicProfile", true)
+            .limit(200)
+
+        var emittedInitial = false
+        try {
+            val cacheSnap = query.get(Source.CACHE).await()
+            if (!cacheSnap.isEmpty) {
+                emit(
+                    cacheSnap.toObjects(
+                        PublicBirdProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                )
+                emittedInitial = true
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+
+        if (!emittedInitial) {
+            try {
+                val serverSnap = withTimeout(CLOUD_FETCH_TIMEOUT_MS) {
+                    query.get(Source.SERVER).await()
+                }
+                emit(
+                    serverSnap.toObjects(
+                        PublicBirdProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                )
+                emittedInitial = true
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                val timeoutError = IllegalStateException(
+                    "Bestenliste konnte nicht rechtzeitig geladen werden (12 s).",
+                    e
+                )
+                handleFirestoreError(timeoutError, OperationType.LIST, path)
+                throw timeoutError
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.LIST, path)
+                throw e
+            }
+        }
+
         emitAll(
-            db.collection(path)
-                .whereEqualTo("publicProfile", true)
-                .limit(200)
-                .snapshots()
+            query.snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
                         PublicBirdProfile::class.java,
@@ -201,7 +343,9 @@ class BirdRepository(
                     if (exceptionToLog != null && auth.currentUser?.uid == uid) {
                         handleFirestoreError(exceptionToLog, OperationType.LIST, path)
                     }
-                    throw error
+                    if (!emittedInitial) {
+                        throw error
+                    }
                 }
         )
     }
@@ -210,9 +354,55 @@ class BirdRepository(
         val uid = requireUserId()
         check(uid == userId) { "Sitzungs-UID stimmt nicht überein." }
         val path = "users/$userId/friends"
+        val collectionRef = db.collection("users").document(userId).collection("friends")
+
+        var emittedInitial = false
+        try {
+            val cacheSnap = collectionRef.get(Source.CACHE).await()
+            if (!cacheSnap.isEmpty) {
+                emit(
+                    cacheSnap.toObjects(
+                        FriendLinkDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                )
+                emittedInitial = true
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+
+        if (!emittedInitial) {
+            try {
+                val serverSnap = withTimeout(CLOUD_FETCH_TIMEOUT_MS) {
+                    collectionRef.get(Source.SERVER).await()
+                }
+                emit(
+                    serverSnap.toObjects(
+                        FriendLinkDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                )
+                emittedInitial = true
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                val timeoutError = IllegalStateException(
+                    "Freundesliste konnte nicht rechtzeitig geladen werden (12 s).",
+                    e
+                )
+                handleFirestoreError(timeoutError, OperationType.LIST, path)
+                throw timeoutError
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.LIST, path)
+                throw e
+            }
+        }
+
         emitAll(
-            db.collection("users").document(userId).collection("friends")
-                .snapshots()
+            collectionRef.snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
                         FriendLinkDoc::class.java,
@@ -228,7 +418,9 @@ class BirdRepository(
                     if (exceptionToLog != null && auth.currentUser?.uid == uid) {
                         handleFirestoreError(exceptionToLog, OperationType.LIST, path)
                     }
-                    throw error
+                    if (!emittedInitial) {
+                        throw error
+                    }
                 }
         )
     }
@@ -253,97 +445,106 @@ class BirdRepository(
             val uid = requireUserId()
             check(uid == userId) { "Nicht autorisiert." }
 
-            // Prüfe ob Benutzername schon von jemand anderem vergeben ist
-            val existingProfiles = db.collection("publicProfiles")
-                .whereEqualTo("publicProfile", true)
-                .limit(200)
-                .get()
-                .await()
-                .toObjects(PublicBirdProfile::class.java)
+            withTimeout(15_000L) {
+                // Prüfe ob Benutzername schon von jemand anderem vergeben ist
+                val existingProfiles = db.collection("publicProfiles")
+                    .whereEqualTo("publicProfile", true)
+                    .limit(200)
+                    .get(Source.SERVER)
+                    .await()
+                    .toObjects(PublicBirdProfile::class.java)
 
-            val conflict = existingProfiles.any {
-                it.usernameLower == usernameLower && it.userId != uid
-            }
-            if (conflict) {
-                return Result.failure(IllegalStateException("Dieser Benutzername ist bereits vergeben."))
-            }
-
-            val userRef = db.collection("users").document(uid)
-            val publicRef = db.collection("publicProfiles").document(uid)
-            val userSnap = userRef.get().await()
-            val publicSnap = publicRef.get().await()
-
-            val safeEmail = email.take(160)
-            val safeAvatarId = avatarId.ifBlank { "kingfisher" }.take(40)
-
-            if (!userSnap.exists()) {
-                val userPayload = mutableMapOf<String, Any>(
-                    "userId" to uid,
-                    "username" to username,
-                    "usernameLower" to usernameLower,
-                    "email" to safeEmail,
-                    "avatarId" to safeAvatarId,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                if (avatarBase64 != null) {
-                    userPayload["avatarBase64"] = avatarBase64
+                val conflict = existingProfiles.any {
+                    it.usernameLower == usernameLower && it.userId != uid
                 }
-                userRef.set(userPayload).await()
-            } else {
-                val userUpdate = mutableMapOf<String, Any?>(
-                    "username" to username,
-                    "usernameLower" to usernameLower,
-                    "email" to safeEmail,
-                    "avatarId" to safeAvatarId,
-                    "avatarBase64" to (avatarBase64 ?: FieldValue.delete()),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                userRef.update(userUpdate).await()
-            }
-
-            if (!publicSnap.exists()) {
-                val progressList = birdDao.getUserProgressOnce(uid)
-                val statsMap = buildStatsPayloadFromLocal(progressList)
-                val weekKey = PeriodKeys.currentWeekKey()
-                val monthKey = PeriodKeys.currentMonthKey()
-                val yearKey = PeriodKeys.currentYearKey()
-
-                val publicPayload = mutableMapOf<String, Any>(
-                    "userId" to uid,
-                    "username" to username,
-                    "usernameLower" to usernameLower,
-                    "avatarId" to safeAvatarId,
-                    "publicProfile" to true,
-                    "weekKey" to weekKey,
-                    "weekBirds" to statsMap.totalBirds,
-                    "weekPoints" to statsMap.totalPoints,
-                    "monthKey" to monthKey,
-                    "monthBirds" to statsMap.totalBirds,
-                    "monthPoints" to statsMap.totalPoints,
-                    "yearKey" to yearKey,
-                    "yearBirds" to statsMap.totalBirds,
-                    "yearPoints" to statsMap.totalPoints,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                publicPayload.putAll(statsMap.toFirestoreMap())
-                if (avatarBase64 != null) {
-                    publicPayload["avatarBase64"] = avatarBase64
+                if (conflict) {
+                    throw IllegalStateException("Dieser Benutzername ist bereits vergeben.")
                 }
-                publicRef.set(publicPayload).await()
-            } else {
-                val publicUpdate = mutableMapOf<String, Any?>(
-                    "username" to username,
-                    "usernameLower" to usernameLower,
-                    "avatarId" to safeAvatarId,
-                    "avatarBase64" to (avatarBase64 ?: FieldValue.delete()),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                publicRef.update(publicUpdate).await()
+
+                val userRef = db.collection("users").document(uid)
+                val publicRef = db.collection("publicProfiles").document(uid)
+                val userSnap = userRef.get(Source.SERVER).await()
+                val publicSnap = publicRef.get(Source.SERVER).await()
+
+                val safeEmail = email.take(160)
+                val safeAvatarId = avatarId.ifBlank { "kingfisher" }.take(40)
+
+                if (!userSnap.exists()) {
+                    val userPayload = mutableMapOf<String, Any>(
+                        "userId" to uid,
+                        "username" to username,
+                        "usernameLower" to usernameLower,
+                        "email" to safeEmail,
+                        "avatarId" to safeAvatarId,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (avatarBase64 != null) {
+                        userPayload["avatarBase64"] = avatarBase64
+                    }
+                    userRef.set(userPayload).await()
+                } else {
+                    val userUpdate = mutableMapOf<String, Any?>(
+                        "username" to username,
+                        "usernameLower" to usernameLower,
+                        "email" to safeEmail,
+                        "avatarId" to safeAvatarId,
+                        "avatarBase64" to (avatarBase64 ?: FieldValue.delete()),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    userRef.update(userUpdate).await()
+                }
+
+                if (!publicSnap.exists()) {
+                    val progressList = birdDao.getUserProgressOnce(uid)
+                    val statsMap = buildStatsPayloadFromLocal(progressList)
+                    val weekKey = PeriodKeys.currentWeekKey()
+                    val monthKey = PeriodKeys.currentMonthKey()
+                    val yearKey = PeriodKeys.currentYearKey()
+
+                    val publicPayload = mutableMapOf<String, Any>(
+                        "userId" to uid,
+                        "username" to username,
+                        "usernameLower" to usernameLower,
+                        "avatarId" to safeAvatarId,
+                        "publicProfile" to true,
+                        "weekKey" to weekKey,
+                        "weekBirds" to statsMap.totalBirds,
+                        "weekPoints" to statsMap.totalPoints,
+                        "monthKey" to monthKey,
+                        "monthBirds" to statsMap.totalBirds,
+                        "monthPoints" to statsMap.totalPoints,
+                        "yearKey" to yearKey,
+                        "yearBirds" to statsMap.totalBirds,
+                        "yearPoints" to statsMap.totalPoints,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    publicPayload.putAll(statsMap.toFirestoreMap())
+                    if (avatarBase64 != null) {
+                        publicPayload["avatarBase64"] = avatarBase64
+                    }
+                    publicRef.set(publicPayload).await()
+                } else {
+                    val publicUpdate = mutableMapOf<String, Any?>(
+                        "username" to username,
+                        "usernameLower" to usernameLower,
+                        "avatarId" to safeAvatarId,
+                        "avatarBase64" to (avatarBase64 ?: FieldValue.delete()),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    publicRef.update(publicUpdate).await()
+                }
             }
 
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            val timeoutErr = IllegalStateException(
+                "Zeitüberschreitung beim Speichern des Profils. Bitte Internetverbindung prüfen."
+            )
+            handleFirestoreError(timeoutErr, OperationType.WRITE, "users/$userId")
+            Result.failure(timeoutErr)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -680,5 +881,6 @@ class BirdRepository(
 
     companion object {
         private const val TAG = "BirdRepository"
+        private const val CLOUD_FETCH_TIMEOUT_MS = 12_000L
     }
 }

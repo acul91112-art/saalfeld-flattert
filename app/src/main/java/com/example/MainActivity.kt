@@ -103,6 +103,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 
@@ -390,14 +391,22 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
 
     when (val accState = accountState) {
         UiState.Loading -> {
+            var showSlowHint by remember(uid) { mutableStateOf(false) }
+            LaunchedEffect(uid) {
+                delay(4000L)
+                showSlowHint = true
+            }
             ForestBackdrop {
                 Box(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier.widthIn(max = 420.dp)
                     ) {
                         CircularProgressIndicator(color = EmeraldPrimary)
                         Text(
@@ -405,6 +414,21 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSage
                         )
+                        if (showSlowHint) {
+                            Text(
+                                text = "Verbindung zur Cloud-Datenbank dauert etwas länger...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSage.copy(alpha = 0.8f),
+                                textAlign = TextAlign.Center
+                            )
+                            OutlinedButton(
+                                onClick = { signOutUser(credentialManager, scope) },
+                                border = BorderStroke(1.dp, ForestOutline),
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text("Abmelden", color = TextSage)
+                            }
+                        }
                     }
                 }
             }
@@ -448,7 +472,7 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
                                 )
                             }
                             Button(
-                                onClick = { saalfeldViewModel.syncNow() },
+                                onClick = { saalfeldViewModel.retryLoadAccount() },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = EmeraldPrimary,
                                     contentColor = ForestDeep

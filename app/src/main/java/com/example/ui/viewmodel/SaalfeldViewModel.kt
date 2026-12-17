@@ -17,13 +17,16 @@ import com.example.data.remote.BirdRepository
 import com.example.data.remote.SightingResult
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -53,14 +56,21 @@ class SaalfeldViewModel(
 
     private val appCtx = appContext.applicationContext
 
-    val accountState: StateFlow<UiState<UserAccount?>> = repository.observeUserAccount(currentUserId)
-        .map<UserAccount?, UiState<UserAccount?>> { UiState.Success(it) }
-        .catch { error ->
-            val firestoreError = unwrapFirestoreError(error)
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing user account", rootError)
-            emit(UiState.Error(rootError.message ?: "Konto konnte nicht geladen werden."))
+    private val accountReloadTrigger = MutableStateFlow(0)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val accountState: StateFlow<UiState<UserAccount?>> = accountReloadTrigger
+        .flatMapLatest {
+            repository.observeUserAccount(currentUserId)
+                .map<UserAccount?, UiState<UserAccount?>> { UiState.Success(it) }
+                .onStart { emit(UiState.Loading) }
+                .catch { error ->
+                    val firestoreError = unwrapFirestoreError(error)
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing user account", rootError)
+                    emit(UiState.Error(rootError.message ?: "Konto konnte nicht geladen werden."))
+                }
         }
         .stateIn(
             scope = viewModelScope,
@@ -68,13 +78,16 @@ class SaalfeldViewModel(
             initialValue = UiState.Loading
         )
 
-    private val myPublicProfileFlow = repository.observeMyPublicProfile(currentUserId)
-        .catch { error ->
-            val firestoreError = unwrapFirestoreError(error)
-            if (firestoreError == null && error is CancellationException) throw error
-            Log.w(TAG, "Error observing own public profile", firestoreError ?: error)
-            emit(null)
-        }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val myPublicProfileFlow = accountReloadTrigger.flatMapLatest {
+        repository.observeMyPublicProfile(currentUserId)
+            .catch { error ->
+                val firestoreError = unwrapFirestoreError(error)
+                if (firestoreError == null && error is CancellationException) throw error
+                Log.w(TAG, "Error observing own public profile", firestoreError ?: error)
+                emit(null)
+            }
+    }
 
     val myPublicProfile: StateFlow<PublicBirdProfile?> = myPublicProfileFlow
         .stateIn(
@@ -99,22 +112,27 @@ class SaalfeldViewModel(
         initialValue = PersonalStats()
     )
 
-    val publicProfilesState: StateFlow<UiState<List<PublicBirdProfile>>> = repository.observePublicProfiles()
-        .map<List<PublicBirdProfile>, UiState<List<PublicBirdProfile>>> { profiles ->
-            UiState.Success(
-                profiles.sortedWith(
-                    compareByDescending<PublicBirdProfile> { it.totalPoints }
-                        .thenByDescending { it.totalBirds }
-                        .thenBy { it.usernameLower }
-                )
-            )
-        }
-        .catch { error ->
-            val firestoreError = unwrapFirestoreError(error)
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing leaderboard", rootError)
-            emit(UiState.Error(rootError.message ?: "Bestenliste konnte nicht geladen werden."))
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val publicProfilesState: StateFlow<UiState<List<PublicBirdProfile>>> = accountReloadTrigger
+        .flatMapLatest {
+            repository.observePublicProfiles()
+                .map<List<PublicBirdProfile>, UiState<List<PublicBirdProfile>>> { profiles ->
+                    UiState.Success(
+                        profiles.sortedWith(
+                            compareByDescending<PublicBirdProfile> { it.totalPoints }
+                                .thenByDescending { it.totalBirds }
+                                .thenBy { it.usernameLower }
+                        )
+                    )
+                }
+                .onStart { emit(UiState.Loading) }
+                .catch { error ->
+                    val firestoreError = unwrapFirestoreError(error)
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing leaderboard", rootError)
+                    emit(UiState.Error(rootError.message ?: "Bestenliste konnte nicht geladen werden."))
+                }
         }
         .stateIn(
             scope = viewModelScope,
@@ -122,14 +140,19 @@ class SaalfeldViewModel(
             initialValue = UiState.Loading
         )
 
-    val friendsState: StateFlow<UiState<List<FriendLinkDoc>>> = repository.observeFriends(currentUserId)
-        .map<List<FriendLinkDoc>, UiState<List<FriendLinkDoc>>> { UiState.Success(it) }
-        .catch { error ->
-            val firestoreError = unwrapFirestoreError(error)
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing friends", rootError)
-            emit(UiState.Error(rootError.message ?: "Freundesliste konnte nicht geladen werden."))
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val friendsState: StateFlow<UiState<List<FriendLinkDoc>>> = accountReloadTrigger
+        .flatMapLatest {
+            repository.observeFriends(currentUserId)
+                .map<List<FriendLinkDoc>, UiState<List<FriendLinkDoc>>> { UiState.Success(it) }
+                .onStart { emit(UiState.Loading) }
+                .catch { error ->
+                    val firestoreError = unwrapFirestoreError(error)
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing friends", rootError)
+                    emit(UiState.Error(rootError.message ?: "Freundesliste konnte nicht geladen werden."))
+                }
         }
         .stateIn(
             scope = viewModelScope,
@@ -207,6 +230,13 @@ class SaalfeldViewModel(
 
     fun clearProfileError() {
         _profileError.value = null
+    }
+
+    fun retryLoadAccount() {
+        accountReloadTrigger.value += 1
+        viewModelScope.launch {
+            repository.syncProgressFromCloud(currentUserId)
+        }
     }
 
     fun requestSpeciesImage(species: BirdSpecies) {
