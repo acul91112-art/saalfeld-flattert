@@ -1,16 +1,151 @@
 package com.example
 
-import org.junit.Assert.*
+import com.example.data.model.BirdKnowledgeBase
+import com.example.data.model.BirdSpecies
+import com.example.data.model.LevelSystem
+import com.example.data.model.ThuringiaGeo
+import com.example.data.model.TimeWindows
+import com.example.ui.components.MapProjection
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Calendar
+import java.util.Locale
 
-/**
- * Example local unit test, which will execute on the development machine (host).
- *
- * See [testing documentation](http://d.android.com/tools/testing).
- */
 class ExampleUnitTest {
-  @Test
-  fun addition_isCorrect() {
-    assertEquals(4, 2 + 2)
-  }
+
+    @Test
+    fun rareBirdsAndPhotosAwardHigherXp() {
+        val commonNoPhoto = LevelSystem.xpForSighting(
+            rarity = 1,
+            count = 1,
+            isFirstDiscovery = false,
+            hasPhoto = false
+        )
+        val rareNoPhoto = LevelSystem.xpForSighting(
+            rarity = 5,
+            count = 1,
+            isFirstDiscovery = false,
+            hasPhoto = false
+        )
+        val rareFirstWithPhoto = LevelSystem.xpForSighting(
+            rarity = 5,
+            count = 1,
+            isFirstDiscovery = true,
+            hasPhoto = true
+        )
+
+        assertTrue(rareNoPhoto > commonNoPhoto)
+        assertTrue(rareFirstWithPhoto > rareNoPhoto)
+        assertEquals(15L, commonNoPhoto)
+        assertEquals(220L, rareNoPhoto)
+        assertEquals(220L + 375L + 25L, rareFirstWithPhoto)
+    }
+
+    @Test
+    fun levelProgressAdvancesAndCapsAtMaxTier() {
+        val start = LevelSystem.computeProgress(0L)
+        assertEquals(1, start.level)
+        assertEquals("Spatzenfreund", start.title)
+        assertEquals(150L, start.xpToNextLevel)
+
+        val mid = LevelSystem.computeProgress(300L)
+        assertEquals(2, mid.level)
+        assertEquals("Waldläufer", mid.title)
+        assertEquals(0.5f, mid.progressFraction, 0.01f)
+        assertEquals(150L, mid.xpToNextLevel)
+
+        val max = LevelSystem.computeProgress(20_000L)
+        assertEquals(10, max.level)
+        assertEquals("Goldadler-Chronist", max.title)
+        assertEquals(1.0f, max.progressFraction, 0.001f)
+        assertEquals(0L, max.xpToNextLevel)
+    }
+
+    @Test
+    fun badgesAndChallengesTrackMilestones() {
+        val badges = LevelSystem.computeBadges(
+            discoveredSpeciesCount = 16,
+            totalBirdsCount = 120,
+            rareSpeciesCount = 3,
+            photoCount = 5,
+            mappedSightingCount = 5,
+            friendsCount = 2
+        )
+        assertTrue(badges.first { it.id == "first_discovery" }.unlocked)
+        assertTrue(badges.first { it.id == "species_15" }.unlocked)
+        assertFalse(badges.first { it.id == "species_50" }.unlocked)
+        assertTrue(badges.first { it.id == "birds_100" }.unlocked)
+        assertTrue(badges.first { it.id == "rare_finder" }.unlocked)
+        assertTrue(badges.first { it.id == "photo_chronicler" }.unlocked)
+        assertTrue(badges.first { it.id == "saale_cartographer" }.unlocked)
+        assertTrue(badges.first { it.id == "friend_circle" }.unlocked)
+
+        val challenges = LevelSystem.computeChallenges(
+            todayBirds = 6,
+            weekBirds = 15,
+            weekWithFriendsBirds = 42,
+            rareDiscoveries = 1,
+            photosSaved = 3
+        )
+        assertTrue(challenges.first { it.id == "daily_walk" }.completed)
+        assertTrue(challenges.first { it.id == "shared_saale_week" }.completed)
+        assertFalse(challenges.first { it.id == "rare_spotting" }.completed)
+        assertTrue(challenges.first { it.id == "album_curator" }.completed)
+    }
+
+    @Test
+    fun birdKnowledgeBaseReturnsSpecificAndFallbackDetails() {
+        val kingfisher = BirdSpecies(
+            id = "alcedo_atthis",
+            germanName = "Eisvogel",
+            scientificName = "Alcedo atthis",
+            family = "Eisvögel",
+            rarity = 3,
+            habitat = "Flüsse und Bäche"
+        )
+        val specific = BirdKnowledgeBase.detailsFor(kingfisher)
+        assertTrue(specific.description.contains("Saale"))
+        assertTrue(specific.facts.size >= 3)
+
+        val woodPigeon = BirdSpecies(
+            id = "columba_palumbus",
+            germanName = "Ringeltaube",
+            scientificName = "Columba palumbus",
+            family = "Tauben",
+            rarity = 1,
+            habitat = "Wälder, Parks und Gärten"
+        )
+        val fallback = BirdKnowledgeBase.detailsFor(woodPigeon)
+        assertTrue(fallback.description.contains("Ringeltaube"))
+        assertTrue(fallback.facts.isNotEmpty())
+        assertTrue(fallback.sizeCm.isNotBlank())
+    }
+
+    @Test
+    fun timeWindowsAndMapProjectionWorkConsistently() {
+        val fixedNow = Calendar.getInstance(Locale.GERMANY).apply {
+            set(2026, Calendar.MAY, 14, 15, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val earlierSameDay = fixedNow - 3 * 3600_000L
+        val twoDaysEarlierSameWeek = fixedNow - 2 * 24 * 3600_000L
+        val threeWeeksEarlier = fixedNow - 21 * 24 * 3600_000L
+
+        assertTrue(TimeWindows.isToday(earlierSameDay, fixedNow))
+        assertTrue(TimeWindows.isThisWeek(twoDaysEarlierSameWeek, fixedNow))
+        assertFalse(TimeWindows.isToday(twoDaysEarlierSameWeek, fixedNow))
+        assertFalse(TimeWindows.isThisWeek(threeWeeksEarlier, fixedNow))
+        assertFalse(TimeWindows.isThisMonth(threeWeeksEarlier, fixedNow))
+
+        val label = ThuringiaGeo.nearestLandmarkLabel(50.6486, 11.3638)
+        assertTrue(label.contains("Saalfeld"))
+
+        val (nx, ny) = MapProjection.latLonToNormalized(50.6486, 11.3638)
+        val (lat, lon) = MapProjection.normalizedToLatLon(nx, ny)
+        assertEquals(50.6486, lat, 0.01)
+        assertEquals(11.3638, lon, 0.01)
+    }
 }

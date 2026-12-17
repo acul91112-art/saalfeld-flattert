@@ -31,23 +31,32 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -76,48 +85,81 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.R
+import com.example.data.local.PhotoStorageManager
 import com.example.data.model.BirdSpecies
 import com.example.data.model.BirdWithProgress
+import com.example.data.model.SavedBirdPhoto
 import com.example.data.model.SightingSource
 import com.example.ui.components.RarityBadge
 import com.example.ui.components.SightingCountStepper
 import com.example.ui.theme.CrownGold
 import com.example.ui.theme.EmeraldDarkContainer
 import com.example.ui.theme.EmeraldPrimary
+import com.example.ui.theme.ErrorCoral
 import com.example.ui.theme.ForestDeep
 import com.example.ui.theme.ForestElevated
 import com.example.ui.theme.ForestOutline
 import com.example.ui.theme.ForestSurface
+import com.example.ui.theme.MintOnContainer
 import com.example.ui.theme.TextSage
 import com.example.ui.theme.TextWhite
 import com.example.ui.viewmodel.PhotoStage
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private enum class PhotoTabMode(val label: String) {
+    IDENTIFY("Bestimmen"),
+    ALBUM("Fotoalbum")
+}
 
 @Composable
 fun PhotosIdentifyScreen(
     stage: PhotoStage,
     allBirds: List<BirdWithProgress>,
+    savedPhotos: List<SavedBirdPhoto>,
     onPhotoReady: (Bitmap) -> Unit,
     onSwitchToManual: () -> Unit,
     onSelectSpeciesManually: (BirdSpecies, Int) -> Unit,
-    onConfirmOkay: (BirdSpecies, Int, SightingSource) -> Unit,
+    onConfirmOkay: (BirdSpecies, Int, SightingSource, Bitmap) -> Unit,
+    onSavePhotoDirectly: (Bitmap, BirdSpecies?) -> Unit,
+    onAssignPhotoSpecies: (String, BirdSpecies?) -> Unit,
+    onDeletePhoto: (String) -> Unit,
+    onOpenSpeciesDetail: (BirdWithProgress) -> Unit,
     onCancel: () -> Unit,
     contentPadding: PaddingValues
 ) {
     val context = LocalContext.current
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var permissionMessage by remember { mutableStateOf<String?>(null) }
+    var mode by rememberSaveable { mutableStateOf(PhotoTabMode.IDENTIFY) }
+    var selectedAlbumPhoto by remember { mutableStateOf<SavedBirdPhoto?>(null) }
+    var pickingDirectlyForAlbum by remember { mutableStateOf(false) }
+
+    val birdsById = remember(allBirds) { allBirds.associateBy { it.species.id } }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture(),
         onResult = { success ->
             val uri = pendingCameraUri
             if (success && uri != null) {
-                loadOrientedBitmap(context, uri)?.let { onPhotoReady(it) }
+                loadOrientedBitmap(context, uri)?.let { bmp ->
+                    if (pickingDirectlyForAlbum) {
+                        pickingDirectlyForAlbum = false
+                        onSavePhotoDirectly(bmp, null)
+                        mode = PhotoTabMode.ALBUM
+                    } else {
+                        onPhotoReady(bmp)
+                    }
+                }
             }
         }
     )
@@ -135,6 +177,7 @@ fun PhotosIdentifyScreen(
                 permissionMessage = null
                 launchCamera()
             } else {
+                pickingDirectlyForAlbum = false
                 permissionMessage = "Kameraberechtigung verweigert. Du kannst weiterhin ein Foto aus deiner Galerie wählen."
             }
         }
@@ -145,118 +188,284 @@ fun PhotosIdentifyScreen(
         onResult = { uri ->
             if (uri != null) {
                 permissionMessage = null
-                loadOrientedBitmap(context, uri)?.let { onPhotoReady(it) }
+                loadOrientedBitmap(context, uri)?.let { bmp ->
+                    if (pickingDirectlyForAlbum) {
+                        pickingDirectlyForAlbum = false
+                        onSavePhotoDirectly(bmp, null)
+                        mode = PhotoTabMode.ALBUM
+                    } else {
+                        onPhotoReady(bmp)
+                    }
+                }
+            } else {
+                pickingDirectlyForAlbum = false
             }
         }
     )
 
     when (stage) {
         PhotoStage.Idle -> {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(contentPadding)
-                    .padding(horizontal = 24.dp),
-                contentAlignment = Alignment.Center
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Column(
-                    modifier = Modifier.widthIn(max = 500.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(22.dp)
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 680.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
-                        text = "Fotos & Vogelbestimmung",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = TextWhite,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Text(
-                        text = "Fotografiere einen Vogel oder lade ein Bild aus deiner Galerie – unsere KI erkennt heimische Thüringer Arten automatisch.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSage,
-                        textAlign = TextAlign.Center
-                    )
-
-                    // Großes weißes Kamerasymbol auf dunklem Hintergrund
-                    Box(
-                        modifier = Modifier.size(230.dp),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_bird_badge_banner_1797440363982),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
+                        FilterChip(
+                            selected = mode == PhotoTabMode.IDENTIFY,
+                            onClick = { mode = PhotoTabMode.IDENTIFY },
+                            label = { Text("KI-Bestimmung") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = EmeraldDarkContainer,
+                                selectedLabelColor = MintOnContainer,
+                                containerColor = ForestSurface,
+                                labelColor = TextSage
+                            )
+                        )
+                        FilterChip(
+                            selected = mode == PhotoTabMode.ALBUM,
+                            onClick = { mode = PhotoTabMode.ALBUM },
+                            label = { Text("Mein Fotoalbum (${savedPhotos.size})") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = EmeraldDarkContainer,
+                                selectedLabelColor = MintOnContainer,
+                                containerColor = ForestSurface,
+                                labelColor = TextSage
+                            )
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    if (mode == PhotoTabMode.IDENTIFY) {
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(CircleShape)
-                                .border(1.5.dp, ForestOutline, CircleShape)
-                        )
-
-                        Surface(
-                            onClick = {
-                                val hasPerm = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.CAMERA
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (hasPerm) {
-                                    permissionMessage = null
-                                    launchCamera()
-                                } else {
-                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                }
-                            },
-                            shape = CircleShape,
-                            color = Color.White,
-                            shadowElevation = 12.dp,
-                            modifier = Modifier
-                                .size(116.dp)
-                                .testTag("camera_capture_button")
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PhotoCamera,
-                                    contentDescription = "Kamera öffnen und Vogel fotografieren",
-                                    tint = ForestDeep,
-                                    modifier = Modifier.size(54.dp)
+                            Column(
+                                modifier = Modifier.widthIn(max = 500.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(20.dp)
+                            ) {
+                                Text(
+                                    text = "Fotos & Vogelbestimmung",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = TextWhite,
+                                    textAlign = TextAlign.Center
                                 )
+
+                                Text(
+                                    text = "Fotografiere einen Vogel oder lade ein Bild aus deiner Galerie – es wird automatisch komprimiert im Album gesichert.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextSage,
+                                    textAlign = TextAlign.Center
+                                )
+
+                                Box(
+                                    modifier = Modifier.size(220.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.img_bird_badge_banner_1797440363982),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape)
+                                            .border(1.5.dp, ForestOutline, CircleShape)
+                                    )
+
+                                    Surface(
+                                        onClick = {
+                                            pickingDirectlyForAlbum = false
+                                            val hasPerm = ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.CAMERA
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (hasPerm) {
+                                                permissionMessage = null
+                                                launchCamera()
+                                            } else {
+                                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                            }
+                                        },
+                                        shape = CircleShape,
+                                        color = Color.White,
+                                        shadowElevation = 12.dp,
+                                        modifier = Modifier
+                                            .size(112.dp)
+                                            .testTag("camera_capture_button")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PhotoCamera,
+                                                contentDescription = "Kamera öffnen und Vogel fotografieren",
+                                                tint = ForestDeep,
+                                                modifier = Modifier.size(52.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (permissionMessage != null) {
+                                    Text(
+                                        text = permissionMessage ?: "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = CrownGold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        pickingDirectlyForAlbum = false
+                                        galleryPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(1.5.dp, EmeraldPrimary.copy(alpha = 0.7f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .testTag("gallery_pick_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhotoLibrary,
+                                        contentDescription = null,
+                                        tint = EmeraldPrimary
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = "Vorhandenes Foto aus Galerie wählen",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = EmeraldPrimary
+                                    )
+                                }
                             }
                         }
-                    }
+                    } else {
+                        // Persönliches Fotoalbum
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        pickingDirectlyForAlbum = true
+                                        galleryPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = EmeraldPrimary,
+                                        contentColor = ForestDeep
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                ) {
+                                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Foto speichern", fontWeight = FontWeight.Bold)
+                                }
+                            }
 
-                    if (permissionMessage != null) {
-                        Text(
-                            text = permissionMessage ?: "",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = CrownGold,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            galleryPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.5.dp, EmeraldPrimary.copy(alpha = 0.7f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("gallery_pick_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PhotoLibrary,
-                            contentDescription = null,
-                            tint = EmeraldPrimary
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "Vorhandenes Foto aus Galerie wählen",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = EmeraldPrimary
-                        )
+                            if (savedPhotos.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Dein persönliches Fotoalbum ist noch leer. Fotografiere einen Vogel oder speichere ein Foto aus der Galerie – jedes Bild wird platzsparend optimiert.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextSage,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            } else {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Adaptive(148.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    items(savedPhotos, key = { it.id }) { photo ->
+                                        val bmp = remember(photo.filePath) {
+                                            PhotoStorageManager.loadPhotoBitmap(photo.filePath)
+                                        }
+                                        val species = photo.speciesId?.let { birdsById[it]?.species }
+                                        Card(
+                                            shape = RoundedCornerShape(16.dp),
+                                            colors = CardDefaults.cardColors(containerColor = ForestSurface),
+                                            border = BorderStroke(1.dp, ForestOutline),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .clickable { selectedAlbumPhoto = photo }
+                                        ) {
+                                            Column {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(132.dp)
+                                                        .background(ForestElevated),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    if (bmp != null) {
+                                                        Image(
+                                                            bitmap = bmp.asImageBitmap(),
+                                                            contentDescription = species?.germanName ?: "Gespeichertes Vogelfoto",
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                    } else {
+                                                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = TextSage)
+                                                    }
+                                                }
+                                                Column(
+                                                    modifier = Modifier.padding(10.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = species?.germanName ?: "Ohne Zuordnung",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        color = if (species != null) EmeraldPrimary else CrownGold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = formatPhotoDate(photo.capturedAtMillis),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = TextSage
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -410,41 +619,41 @@ fun PhotosIdentifyScreen(
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(filtered, key = { it.species.id }) { item ->
-                            Surface(
-                                color = ForestSurface,
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, ForestOutline),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable {
-                                        onSelectSpeciesManually(item.species, item.count)
-                                    }
-                            ) {
-                                Row(
+                                Surface(
+                                    color = ForestSurface,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, ForestOutline),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            onSelectSpeciesManually(item.species, item.count)
+                                        }
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = item.species.germanName,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = TextWhite
-                                        )
-                                        Text(
-                                            text = item.species.scientificName,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontStyle = FontStyle.Italic,
-                                            color = TextSage
-                                        )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = item.species.germanName,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = TextWhite
+                                            )
+                                            Text(
+                                                text = item.species.scientificName,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontStyle = FontStyle.Italic,
+                                                color = TextSage
+                                            )
+                                        }
+                                        RarityBadge(rarity = item.species.rarity, compact = true)
                                     }
-                                    RarityBadge(rarity = item.species.rarity, compact = true)
                                 }
                             }
-                        }
                         }
                     }
                 }
@@ -596,7 +805,6 @@ fun PhotosIdentifyScreen(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    // Zwei Schaltflächen: Okay und Abbrechen
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -616,7 +824,9 @@ fun PhotosIdentifyScreen(
                         }
 
                         Button(
-                            onClick = { onConfirmOkay(stage.species, parsedCount, stage.source) },
+                            onClick = {
+                                onConfirmOkay(stage.species, parsedCount, stage.source, stage.bitmap)
+                            },
                             enabled = (countText.toIntOrNull() ?: 0) > 0,
                             shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -637,6 +847,229 @@ fun PhotosIdentifyScreen(
             }
         }
     }
+
+    selectedAlbumPhoto?.let { photo ->
+        AlbumPhotoDetailDialog(
+            photo = photo,
+            assignedBird = photo.speciesId?.let { birdsById[it] },
+            allBirds = allBirds,
+            onDismiss = { selectedAlbumPhoto = null },
+            onAssignSpecies = { species ->
+                onAssignPhotoSpecies(photo.id, species)
+                selectedAlbumPhoto = photo.copy(speciesId = species?.id)
+            },
+            onOpenSpeciesDetail = { birdItem ->
+                selectedAlbumPhoto = null
+                onOpenSpeciesDetail(birdItem)
+            },
+            onDelete = {
+                selectedAlbumPhoto = null
+                onDeletePhoto(photo.id)
+            }
+        )
+    }
+}
+
+@Composable
+private fun AlbumPhotoDetailDialog(
+    photo: SavedBirdPhoto,
+    assignedBird: BirdWithProgress?,
+    allBirds: List<BirdWithProgress>,
+    onDismiss: () -> Unit,
+    onAssignSpecies: (BirdSpecies?) -> Unit,
+    onOpenSpeciesDetail: (BirdWithProgress) -> Unit,
+    onDelete: () -> Unit
+) {
+    val bmp = remember(photo.filePath) { PhotoStorageManager.loadPhotoBitmap(photo.filePath) }
+    var showSpeciesPicker by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = ForestSurface,
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, ForestOutline),
+            modifier = Modifier
+                .fillMaxWidth(0.93f)
+                .padding(vertical = 16.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = assignedBird?.species?.germanName ?: "Foto im Album",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = TextWhite
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Schließen", tint = TextSage)
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(250.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(ForestElevated),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "Vogelfoto",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = TextSage)
+                    }
+                }
+
+                Text(
+                    text = "Aufgenommen: ${formatPhotoDate(photo.capturedAtMillis)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSage
+                )
+
+                Button(
+                    onClick = { showSpeciesPicker = true },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EmeraldDarkContainer,
+                        contentColor = TextWhite
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (assignedBird != null) "Vogelart ändern" else "Vogelart zuordnen")
+                }
+
+                if (assignedBird != null) {
+                    Button(
+                        onClick = { onOpenSpeciesDetail(assignedBird) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EmeraldPrimary,
+                            contentColor = ForestDeep
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Text("Steckbrief von ${assignedBird.species.germanName}", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = { showDeleteConfirm = true },
+                    border = BorderStroke(1.dp, ErrorCoral.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Icon(Icons.Rounded.Delete, contentDescription = null, tint = ErrorCoral)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Foto löschen", color = ErrorCoral)
+                }
+            }
+        }
+    }
+
+    if (showSpeciesPicker) {
+        var searchField by remember { mutableStateOf(TextFieldValue("")) }
+        val filtered = remember(searchField.text, allBirds) {
+            val q = searchField.text.trim().lowercase()
+            if (q.isEmpty()) allBirds.take(60)
+            else allBirds.filter {
+                it.species.germanName.lowercase().contains(q) ||
+                    it.species.scientificName.lowercase().contains(q)
+            }.take(60)
+        }
+        AlertDialog(
+            onDismissRequest = { showSpeciesPicker = false },
+            containerColor = ForestSurface,
+            title = { Text("Vogelart zuordnen", color = TextWhite) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = searchField,
+                        onValueChange = { searchField = it },
+                        placeholder = { Text("Art suchen...") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = EmeraldPrimary,
+                            unfocusedBorderColor = ForestOutline,
+                            focusedTextColor = TextWhite,
+                            unfocusedTextColor = TextWhite
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(modifier = Modifier.height(260.dp)) {
+                        items(filtered, key = { it.species.id }) { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showSpeciesPicker = false
+                                        onAssignSpecies(item.species)
+                                    }
+                                    .padding(vertical = 10.dp, horizontal = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(item.species.germanName, color = TextWhite, style = MaterialTheme.typography.bodyMedium)
+                                RarityBadge(rarity = item.species.rarity, compact = true)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSpeciesPicker = false }) {
+                    Text("Schließen", color = EmeraldPrimary)
+                }
+            }
+        )
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = ForestSurface,
+            title = { Text("Foto löschen?", color = TextWhite) },
+            text = { Text("Das gespeicherte Foto wird dauerhaft entfernt.", color = TextSage) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete()
+                    }
+                ) {
+                    Text("Löschen", color = ErrorCoral)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Abbrechen", color = TextSage)
+                }
+            }
+        )
+    }
+}
+
+private fun formatPhotoDate(millis: Long): String {
+    if (millis <= 0L) return "Unbekanntes Datum"
+    return SimpleDateFormat("dd.MM.yyyy · HH:mm", Locale.GERMANY).format(Date(millis))
 }
 
 private fun createTempPhotoUri(context: Context): Uri {

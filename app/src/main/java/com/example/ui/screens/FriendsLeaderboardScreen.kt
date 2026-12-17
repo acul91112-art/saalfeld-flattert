@@ -21,10 +21,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.Search
@@ -41,6 +44,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -58,12 +62,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.ChallengeProgress
+import com.example.data.model.FriendActivityEntry
 import com.example.data.model.FriendLinkDoc
+import com.example.data.model.FriendRequestDoc
+import com.example.data.model.FriendRequestStatus
+import com.example.data.model.LevelSystem
 import com.example.data.model.PeriodKeys
 import com.example.data.model.PublicBirdProfile
 import com.example.ui.components.BirdAvatarView
@@ -84,6 +94,9 @@ import com.example.ui.theme.TextSage
 import com.example.ui.theme.TextWhite
 import com.example.ui.viewmodel.LeaderboardScope
 import com.example.ui.viewmodel.UiState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,10 +104,15 @@ fun FriendsLeaderboardScreen(
     currentUserId: String,
     profilesState: UiState<List<PublicBirdProfile>>,
     friendsState: UiState<List<FriendLinkDoc>>,
+    friendRequests: List<FriendRequestDoc>,
+    friendActivities: List<FriendActivityEntry>,
+    sharedChallenges: List<ChallengeProgress>,
     weeklyChampion: PublicBirdProfile?,
     monthlyChampion: PublicBirdProfile?,
     yearlyChampion: PublicBirdProfile?,
-    onAddFriend: (PublicBirdProfile) -> Unit,
+    onSendFriendRequest: (PublicBirdProfile) -> Unit,
+    onAcceptFriendRequest: (String, String) -> Unit,
+    onDeclineFriendRequest: (String) -> Unit,
     onRemoveFriend: (String, String) -> Unit,
     contentPadding: PaddingValues
 ) {
@@ -105,6 +123,13 @@ fun FriendsLeaderboardScreen(
     val allProfiles = (profilesState as? UiState.Success)?.data ?: emptyList()
     val friendLinks = (friendsState as? UiState.Success)?.data ?: emptyList()
     val friendUids = remember(friendLinks) { friendLinks.map { it.friendUid }.toSet() }
+    val incomingRequests = remember(friendRequests, currentUserId) {
+        friendRequests.filter { it.toUserId == currentUserId && it.status == FriendRequestStatus.PENDING }
+    }
+    val outgoingTargetUids = remember(friendRequests, currentUserId) {
+        friendRequests.filter { it.fromUserId == currentUserId && it.status == FriendRequestStatus.PENDING }
+            .map { it.toUserId }.toSet()
+    }
 
     val rankLookup = remember(allProfiles) {
         allProfiles.mapIndexed { idx, p -> p.userId to (idx + 1) }.toMap()
@@ -130,6 +155,7 @@ fun FriendsLeaderboardScreen(
     val weekKey = remember { PeriodKeys.currentWeekKey() }
     val monthKey = remember { PeriodKeys.currentMonthKey() }
     val yearKey = remember { PeriodKeys.currentYearKey() }
+    val activityFmt = remember { SimpleDateFormat("dd.MM · HH:mm", Locale.GERMANY) }
 
     Box(
         modifier = Modifier
@@ -152,14 +178,125 @@ fun FriendsLeaderboardScreen(
                         color = TextWhite
                     )
                     Text(
-                        text = "Vergleiche deine Thüringer Vogelsichtungen",
+                        text = "Anfragen, gemeinsame Herausforderungen & Aktivitäten",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSage
                     )
                 }
             }
 
-            // 3 Perioden-Ranglisten über der Tabelle
+            // Offene Freundschaftsanfragen
+            if (incomingRequests.isNotEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = ForestSurface),
+                        border = BorderStroke(1.dp, CrownGold.copy(alpha = 0.6f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Offene Freundschaftsanfragen (${incomingRequests.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = CrownGold
+                            )
+                            incomingRequests.forEach { req ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(ForestElevated)
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = req.fromUsername,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextWhite,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = { onDeclineFriendRequest(req.id) },
+                                            border = BorderStroke(1.dp, ErrorCoral.copy(alpha = 0.6f)),
+                                            modifier = Modifier.height(48.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Ablehnen", tint = ErrorCoral)
+                                        }
+                                        Button(
+                                            onClick = { onAcceptFriendRequest(req.id, req.fromUsername) },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = EmeraldPrimary,
+                                                contentColor = ForestDeep
+                                            ),
+                                            modifier = Modifier.height(48.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Check, contentDescription = null)
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Annehmen")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Gemeinsame Herausforderungen
+            if (sharedChallenges.isNotEmpty()) {
+                item {
+                    sharedChallenges.forEach { ch ->
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = ForestSurface),
+                            border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Flag, contentDescription = null, tint = EmeraldPrimary)
+                                        Text(ch.title, style = MaterialTheme.typography.titleSmall, color = TextWhite)
+                                    }
+                                    Text("+${ch.rewardXp} XP", style = MaterialTheme.typography.labelMedium, color = CrownGold)
+                                }
+                                Text(ch.description, style = MaterialTheme.typography.bodySmall, color = TextSage)
+                                LinearProgressIndicator(
+                                    progress = { ch.fraction },
+                                    color = EmeraldPrimary,
+                                    trackColor = ForestElevated,
+                                    strokeCap = StrokeCap.Round,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(50))
+                                )
+                                Text(
+                                    text = "${ch.currentValue} / ${ch.targetValue} gemeinsame Sichtungen",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3 Perioden-Champions
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     PeriodChampionCard(
@@ -189,7 +326,7 @@ fun FriendsLeaderboardScreen(
                 }
             }
 
-            // Freunde suchen & hinzufügen
+            // Freunde suchen & Anfrage senden
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -212,7 +349,7 @@ fun FriendsLeaderboardScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "Freunde nach Benutzernamen finden",
+                                text = "Freunde suchen & einladen",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextWhite
                             )
@@ -257,6 +394,8 @@ fun FriendsLeaderboardScreen(
 
                         searchResults.forEach { candidate ->
                             val isFriend = friendUids.contains(candidate.userId)
+                            val isPending = outgoingTargetUids.contains(candidate.userId)
+                            val candLevel = LevelSystem.computeProgress(candidate.totalPoints)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -286,30 +425,116 @@ fun FriendsLeaderboardScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${candidate.totalBirds} Vögel · ${candidate.totalPoints} Pkt",
+                                            text = "Lv. ${candLevel.level} · ${candidate.totalBirds} Vögel",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = TextSage
                                         )
                                     }
                                 }
 
-                                if (isFriend) {
-                                    OutlinedButton(
-                                        onClick = { onRemoveFriend(candidate.userId, candidate.username) },
-                                        border = BorderStroke(1.dp, ForestOutline)
-                                    ) {
-                                        Text("Befreundet", color = EmeraldPrimary)
+                                when {
+                                    isFriend -> {
+                                        OutlinedButton(
+                                            onClick = { onRemoveFriend(candidate.userId, candidate.username) },
+                                            border = BorderStroke(1.dp, ForestOutline),
+                                            modifier = Modifier.height(48.dp)
+                                        ) {
+                                            Text("Befreundet", color = EmeraldPrimary)
+                                        }
                                     }
-                                } else {
-                                    Button(
-                                        onClick = { onAddFriend(candidate) },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = EmeraldPrimary,
-                                            contentColor = ForestDeep
+                                    isPending -> {
+                                        OutlinedButton(
+                                            onClick = {},
+                                            enabled = false,
+                                            border = BorderStroke(1.dp, ForestOutline),
+                                            modifier = Modifier.height(48.dp)
+                                        ) {
+                                            Text("Angefragt", color = CrownGold)
+                                        }
+                                    }
+                                    else -> {
+                                        Button(
+                                            onClick = { onSendFriendRequest(candidate) },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = EmeraldPrimary,
+                                                contentColor = ForestDeep
+                                            ),
+                                            modifier = Modifier.height(48.dp)
+                                        ) {
+                                            Text("Anfragen")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Freundesaktivitäten ohne private Koordinaten
+            if (friendActivities.isNotEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = ForestSurface),
+                        border = BorderStroke(1.dp, ForestOutline)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Aktivitäten deiner Freunde",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextWhite
+                            )
+                            friendActivities.take(6).forEach { act ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(ForestElevated)
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    BirdAvatarView(
+                                        avatarId = act.avatarId,
+                                        avatarBase64 = act.avatarBase64,
+                                        size = 34.dp
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${act.username}: ${act.count}× ${act.speciesName}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = TextWhite
                                         )
-                                    ) {
-                                        Text("Hinzufügen")
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = activityFmt.format(Date(act.observedAtMillis)),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSage
+                                            )
+                                            if (act.sharedLocationLabel != null) {
+                                                Text(
+                                                    text = "· ${act.sharedLocationLabel}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = EmeraldPrimary
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Lock,
+                                                    contentDescription = "Fundort privat",
+                                                    tint = TextMuted,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                            }
+                                        }
                                     }
+                                    RarityBadge(rarity = act.rarity, compact = true)
                                 }
                             }
                         }
@@ -325,7 +550,7 @@ fun FriendsLeaderboardScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Gesamtbestenliste",
+                        text = "Bestenliste",
                         style = MaterialTheme.typography.titleLarge,
                         color = TextWhite
                     )
@@ -379,7 +604,6 @@ fun FriendsLeaderboardScreen(
                 }
 
                 is UiState.Success -> {
-                    // Tabellen-Kopfzeile
                     item {
                         Surface(
                             color = ForestElevated,
@@ -409,13 +633,13 @@ fun FriendsLeaderboardScreen(
                                     text = "Vögel",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = TextSage,
-                                    modifier = Modifier.width(62.dp)
+                                    modifier = Modifier.width(56.dp)
                                 )
                                 Text(
                                     text = "Punkte",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = CrownGold,
-                                    modifier = Modifier.width(66.dp)
+                                    modifier = Modifier.width(64.dp)
                                 )
                             }
                         }
@@ -441,7 +665,7 @@ fun FriendsLeaderboardScreen(
                                         modifier = Modifier.size(32.dp)
                                     )
                                     Text(
-                                        text = "Noch keine Freunde in der Liste. Suche oben nach Benutzernamen!",
+                                        text = "Noch keine Freunde in der Liste. Sende oben eine Freundschaftsanfrage!",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = TextSage
                                     )
@@ -470,12 +694,14 @@ fun FriendsLeaderboardScreen(
         val rank = rankLookup[profile.userId] ?: 0
         val isSelf = profile.userId == currentUserId
         val isFriend = friendUids.contains(profile.userId)
+        val isPending = outgoingTargetUids.contains(profile.userId)
         FriendProfileSheet(
             profile = profile,
             globalRank = rank,
             isSelf = isSelf,
             isFriend = isFriend,
-            onAddFriend = { onAddFriend(profile) },
+            isRequestPending = isPending,
+            onSendFriendRequest = { onSendFriendRequest(profile) },
             onRemoveFriend = { onRemoveFriend(profile.userId, profile.username) },
             onDismiss = { selectedProfile = null }
         )
@@ -579,6 +805,7 @@ private fun LeaderboardTableRow(
         3 -> Color(0xFFD97706)
         else -> TextSage
     }
+    val levelInfo = remember(profile.totalPoints) { LevelSystem.computeProgress(profile.totalPoints) }
 
     Surface(
         color = if (isCurrentUser) EmeraldDarkContainer.copy(alpha = 0.55f) else ForestSurface,
@@ -638,13 +865,16 @@ private fun LeaderboardTableRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (isFriend && !isCurrentUser) {
-                        Text(
-                            text = "Freund",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = EmeraldPrimary
-                        )
-                    }
+                    Text(
+                        text = buildString {
+                            append("Lv.${levelInfo.level} · ${levelInfo.title}")
+                            if (isFriend && !isCurrentUser) append(" · Freund")
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isFriend && !isCurrentUser) EmeraldPrimary else TextSage,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
@@ -652,7 +882,7 @@ private fun LeaderboardTableRow(
                 text = profile.totalBirds.toString(),
                 style = MaterialTheme.typography.titleSmall,
                 color = TextWhite,
-                modifier = Modifier.width(62.dp)
+                modifier = Modifier.width(56.dp)
             )
 
             Text(
@@ -660,7 +890,7 @@ private fun LeaderboardTableRow(
                 style = MaterialTheme.typography.titleSmall,
                 color = CrownGold,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.width(66.dp)
+                modifier = Modifier.width(64.dp)
             )
         }
     }
@@ -673,11 +903,13 @@ private fun FriendProfileSheet(
     globalRank: Int,
     isSelf: Boolean,
     isFriend: Boolean,
-    onAddFriend: () -> Unit,
+    isRequestPending: Boolean,
+    onSendFriendRequest: () -> Unit,
     onRemoveFriend: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val levelInfo = remember(profile.totalPoints) { LevelSystem.computeProgress(profile.totalPoints) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -705,7 +937,12 @@ private fun FriendProfileSheet(
                     style = MaterialTheme.typography.headlineSmall,
                     color = TextWhite
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Level ${levelInfo.level} · ${levelInfo.title}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = EmeraldPrimary
+                )
+                Spacer(modifier = Modifier.height(6.dp))
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = CrownGoldContainer,
@@ -816,32 +1053,47 @@ private fun FriendProfileSheet(
             }
 
             if (!isSelf) {
-                if (isFriend) {
-                    OutlinedButton(
-                        onClick = onRemoveFriend,
-                        border = BorderStroke(1.dp, ErrorCoral.copy(alpha = 0.6f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                    ) {
-                        Icon(Icons.Rounded.PersonRemove, contentDescription = null, tint = ErrorCoral)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Aus Freunden entfernen", color = ErrorCoral)
+                when {
+                    isFriend -> {
+                        OutlinedButton(
+                            onClick = onRemoveFriend,
+                            border = BorderStroke(1.dp, ErrorCoral.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                        ) {
+                            Icon(Icons.Rounded.PersonRemove, contentDescription = null, tint = ErrorCoral)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Aus Freunden entfernen", color = ErrorCoral)
+                        }
                     }
-                } else {
-                    Button(
-                        onClick = onAddFriend,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = EmeraldPrimary,
-                            contentColor = ForestDeep
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                    ) {
-                        Icon(Icons.Rounded.PersonAdd, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Als Freund hinzufügen", style = MaterialTheme.typography.labelLarge)
+                    isRequestPending -> {
+                        OutlinedButton(
+                            onClick = {},
+                            enabled = false,
+                            border = BorderStroke(1.dp, ForestOutline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                        ) {
+                            Text("Freundschaftsanfrage gesendet", color = CrownGold)
+                        }
+                    }
+                    else -> {
+                        Button(
+                            onClick = onSendFriendRequest,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EmeraldPrimary,
+                                contentColor = ForestDeep
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                        ) {
+                            Icon(Icons.Rounded.PersonAdd, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Freundschaftsanfrage senden", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
             }

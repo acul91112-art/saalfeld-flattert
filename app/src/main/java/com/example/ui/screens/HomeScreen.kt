@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -25,12 +26,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -41,6 +45,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -61,9 +68,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.model.LevelProgress
 import com.example.data.model.PersonalStats
 import com.example.data.model.UserAccount
-import com.example.data.model.rarityDisplayName
 import com.example.ui.components.BirdAvatarView
 import com.example.ui.components.CrownCounterPill
 import com.example.ui.components.RarityBadge
@@ -79,14 +86,22 @@ import com.example.ui.theme.ForestSurface
 import com.example.ui.theme.TextSage
 import com.example.ui.theme.TextWhite
 import com.example.ui.theme.rarityColor
+import com.example.ui.viewmodel.StatsSummary
+import java.util.Locale
 
 @Composable
 fun HomeScreen(
     account: UserAccount,
     stats: PersonalStats,
+    levelProgress: LevelProgress,
+    statsSummary: StatsSummary,
     totalCatalogSpecies: Int,
     speciesCountPerRarityInCatalog: Map<Int, Int>,
+    shareLocationEnabled: Boolean,
+    onToggleShareLocation: (Boolean) -> Unit,
     onOpenRegister: () -> Unit,
+    onOpenStatsLevel: () -> Unit,
+    onOpenHistory: () -> Unit,
     onSyncNow: () -> Unit,
     onEditProfile: () -> Unit,
     onSignOut: () -> Unit,
@@ -104,6 +119,11 @@ fun HomeScreen(
         animationSpec = tween(450),
         label = "discoveredSpeciesAnim"
     )
+    val animLevelFraction by animateFloatAsState(
+        targetValue = levelProgress.progressFraction,
+        animationSpec = tween(550),
+        label = "homeLevelProgress"
+    )
 
     Column(
         modifier = Modifier
@@ -115,7 +135,7 @@ fun HomeScreen(
     ) {
         Column(
             modifier = Modifier.widthIn(max = 640.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Kopfzeile: Konto-Chip links, Gesamtzahl + Krone oben rechts
             Row(
@@ -151,9 +171,11 @@ fun HomeScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Saalfeld flattert",
+                                text = "Lv. ${levelProgress.level} · ${levelProgress.title}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = EmeraldPrimary
+                                color = EmeraldPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -167,7 +189,7 @@ fun HomeScreen(
                 )
             }
 
-            // Hero-Karte mit großer Schaltfläche "Register" in der Mitte
+            // Hero-Karte mit großer Schaltfläche "Vogelalbum" in der Mitte
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
@@ -178,7 +200,7 @@ fun HomeScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(226.dp)
+                        .height(216.dp)
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_forest_hero_1797440363954),
@@ -192,8 +214,8 @@ fun HomeScreen(
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        ForestDeep.copy(alpha = 0.35f),
-                                        ForestDeep.copy(alpha = 0.88f)
+                                        ForestDeep.copy(alpha = 0.32f),
+                                        ForestDeep.copy(alpha = 0.90f)
                                     )
                                 )
                             )
@@ -208,7 +230,7 @@ fun HomeScreen(
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = "Thüringer Vogelwelt",
+                                text = "Saalfeld flattert 3.0",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = CrownGold
                             )
@@ -228,8 +250,8 @@ fun HomeScreen(
                             ),
                             elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp),
                             modifier = Modifier
-                                .fillMaxWidth(0.86f)
-                                .height(58.dp)
+                                .fillMaxWidth(0.88f)
+                                .height(56.dp)
                                 .testTag("open_register_button")
                         ) {
                             Icon(
@@ -239,19 +261,111 @@ fun HomeScreen(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "Register",
-                                style = MaterialTheme.typography.headlineSmall,
+                                text = "Vogelalbum öffnen",
+                                style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.ExtraBold
                             )
                         }
 
                         Text(
-                            text = "${stats.totalPoints} Ranglisten-Punkte gesamt",
+                            text = String.format(
+                                Locale.GERMANY,
+                                "%.1f%% des Thüringen-Katalogs · %d XP",
+                                statsSummary.completionPercent,
+                                levelProgress.currentXp
+                            ),
                             style = MaterialTheme.typography.labelMedium,
                             color = TextSage
                         )
                     }
                 }
+            }
+
+            // Level & Fortschritts-Karte (antippbar für Statistiken & Level)
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = ForestSurface),
+                border = BorderStroke(1.dp, CrownGold.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable { onOpenStatsLevel() }
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WorkspacePremium,
+                                contentDescription = null,
+                                tint = CrownGold,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = "Level ${levelProgress.level} · ${levelProgress.title}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextWhite
+                            )
+                        }
+                        Text(
+                            text = "${levelProgress.currentXp} XP",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CrownGold,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { animLevelFraction },
+                        color = CrownGold,
+                        trackColor = ForestElevated,
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(50))
+                    )
+                    Text(
+                        text = if (levelProgress.nextLevelXp != null) {
+                            "Noch ${levelProgress.xpToNextLevel} XP bis zum nächsten Level · Tippen für Abzeichen & Diagramme"
+                        } else {
+                            "Maximales Entdecker-Level erreicht! · Tippen für Statistiken"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSage
+                    )
+                }
+            }
+
+            // Schnellzugriff: Statistiken & Beobachtungshistorie
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                QuickNavActionCard(
+                    title = "Statistiken",
+                    subtitle = "Heute: ${statsSummary.todayBirds} · Woche: ${statsSummary.weekBirds}",
+                    icon = Icons.Rounded.BarChart,
+                    accent = EmeraldPrimary,
+                    onClick = onOpenStatsLevel,
+                    modifier = Modifier.weight(1f)
+                )
+                QuickNavActionCard(
+                    title = "Historie",
+                    subtitle = "Bearbeiten & Verlauf",
+                    icon = Icons.Rounded.History,
+                    accent = Color(0xFF38BDF8),
+                    onClick = onOpenHistory,
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             // Offline-Sync-Hinweis
@@ -286,14 +400,14 @@ fun HomeScreen(
                             text = if (stats.pendingSyncCount > 0) {
                                 "${stats.pendingSyncCount} Beobachtung(en) bereit"
                             } else {
-                                "Alle Entdeckungen auf diesem Gerät gesichert"
+                                "Offline-bereit · Alle Daten gesichert"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextWhite
                         )
                     }
                     Text(
-                        text = "Aktualisieren",
+                        text = "Prüfen",
                         style = MaterialTheme.typography.labelMedium,
                         color = EmeraldPrimary
                     )
@@ -316,7 +430,7 @@ fun HomeScreen(
                 StatHighlightCard(
                     title = "Gezählte Vögel",
                     value = "$animatedTotalBirds",
-                    subtitle = "Einzeltiere gesamt",
+                    subtitle = "Monat: ${statsSummary.monthBirds} Vögel",
                     icon = Icons.Rounded.Pets,
                     accent = CrownGold,
                     modifier = Modifier.weight(1f)
@@ -417,20 +531,46 @@ fun HomeScreen(
                     Column {
                         Text(account.username, color = TextWhite)
                         Text(
-                            text = "Aktives Vogelprofil",
+                            text = "Level ${levelProgress.level} · ${levelProgress.title}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextSage
+                            color = EmeraldPrimary
                         )
                     }
                 }
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = "Deine Entdeckungen werden automatisch für deinen Namen gespeichert und bleiben erhalten, wenn du dich abmeldest.",
+                        text = "Deine Entdeckungen, Fotos und Beobachtungen bleiben für dieses Profil dauerhaft gespeichert.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSage
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Fundorte für Freunde freigeben",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = TextWhite
+                            )
+                            Text(
+                                text = if (shareLocationEnabled) "Aktiv (Freunde sehen Fundorte)" else "Aus (Fundorte bleiben privat)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSage
+                            )
+                        }
+                        Switch(
+                            checked = shareLocationEnabled,
+                            onCheckedChange = onToggleShareLocation,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = ForestDeep,
+                                checkedTrackColor = EmeraldPrimary
+                            )
+                        )
+                    }
                     Button(
                         onClick = {
                             showAccountDialog = false
@@ -471,6 +611,40 @@ fun HomeScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun QuickNavActionCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable { onClick() },
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = ForestSurface),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+            Text(text = title, style = MaterialTheme.typography.titleMedium, color = TextWhite)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSage,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

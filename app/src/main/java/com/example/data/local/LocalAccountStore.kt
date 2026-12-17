@@ -4,8 +4,16 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.example.data.model.BirdSpecies
 import com.example.data.model.FriendLinkDoc
+import com.example.data.model.FriendRequestDoc
+import com.example.data.model.FriendRequestStatus
+import com.example.data.model.LevelSystem
 import com.example.data.model.PeriodKeys
 import com.example.data.model.PublicBirdProfile
+import com.example.data.model.SavedBirdPhoto
+import com.example.data.model.SightingEntry
+import com.example.data.model.SightingSource
+import com.example.data.model.ThuringiaGeo
+import com.example.data.model.TimeWindows
 import com.example.data.model.UserAccount
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +24,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.UUID
 
 data class SpeciesProgressRecord(
     val speciesId: String,
@@ -27,8 +36,10 @@ data class SpeciesProgressRecord(
 )
 
 data class SightingProgressOutcome(
+    val sightingId: String,
     val newTotalForSpecies: Int,
     val pointsEarned: Long,
+    val xpEarned: Long,
     val isFirstDiscovery: Boolean
 )
 
@@ -52,6 +63,18 @@ class LocalAccountStore private constructor(context: Context) {
     private val _progressByUser = MutableStateFlow<Map<String, Map<String, SpeciesProgressRecord>>>(emptyMap())
     val progressByUser: StateFlow<Map<String, Map<String, SpeciesProgressRecord>>> = _progressByUser.asStateFlow()
 
+    private val _sightingsByUser = MutableStateFlow<Map<String, List<SightingEntry>>>(emptyMap())
+    val sightingsByUser: StateFlow<Map<String, List<SightingEntry>>> = _sightingsByUser.asStateFlow()
+
+    private val _photosByUser = MutableStateFlow<Map<String, List<SavedBirdPhoto>>>(emptyMap())
+    val photosByUser: StateFlow<Map<String, List<SavedBirdPhoto>>> = _photosByUser.asStateFlow()
+
+    private val _friendRequests = MutableStateFlow<List<FriendRequestDoc>>(emptyList())
+    val friendRequests: StateFlow<List<FriendRequestDoc>> = _friendRequests.asStateFlow()
+
+    private val _shareLocationsByUser = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    val shareLocationsByUser: StateFlow<Map<String, Boolean>> = _shareLocationsByUser.asStateFlow()
+
     init {
         loadFromPrefs()
     }
@@ -62,6 +85,33 @@ class LocalAccountStore private constructor(context: Context) {
 
     fun getUserProgressSnapshot(userId: String): Map<String, SpeciesProgressRecord> {
         return _progressByUser.value[userId].orEmpty()
+    }
+
+    fun observeUserSightings(userId: String): Flow<List<SightingEntry>> {
+        return sightingsByUser.map { map ->
+            map[userId].orEmpty().sortedByDescending { it.observedAtMillis }
+        }
+    }
+
+    fun observeAllSightings(): Flow<Map<String, List<SightingEntry>>> {
+        return sightingsByUser
+    }
+
+    fun observeUserPhotos(userId: String): Flow<List<SavedBirdPhoto>> {
+        return photosByUser.map { map ->
+            map[userId].orEmpty().sortedByDescending { it.capturedAtMillis }
+        }
+    }
+
+    fun observeFriendRequestsForUser(userId: String): Flow<List<FriendRequestDoc>> {
+        return friendRequests.map { list ->
+            list.filter { it.fromUserId == userId || it.toUserId == userId }
+                .sortedByDescending { it.createdAtMillis }
+        }
+    }
+
+    fun observeShareLocationEnabled(userId: String): Flow<Boolean> {
+        return shareLocationsByUser.map { it[userId] ?: false }
     }
 
     fun signInWithName(
@@ -195,44 +245,334 @@ class LocalAccountStore private constructor(context: Context) {
         }
     }
 
+    fun setShareLocationEnabled(userId: String, enabled: Boolean) {
+        synchronized(lock) {
+            val nextMap = _shareLocationsByUser.value.toMutableMap()
+            nextMap[userId] = enabled
+            _shareLocationsByUser.value = nextMap
+
+            val sightingsMap = _sightingsByUser.value.toMutableMap()
+            val updatedList = sightingsMap[userId].orEmpty().map {
+                it.copy(shareLocationWithFriends = enabled)
+            }
+            sightingsMap[userId] = updatedList
+            _sightingsByUser.value = sightingsMap
+            saveToPrefsLocked()
+        }
+    }
+
     fun recordSighting(
         userId: String,
         species: BirdSpecies,
-        count: Int
+        count: Int,
+        observedAtMillis: Long = System.currentTimeMillis(),
+        latitude: Double? = null,
+        longitude: Double? = null,
+        locationLabel: String? = null,
+        note: String = "",
+        source: SightingSource = SightingSource.REGISTER,
+        photoId: String? = null,
+        shareLocationWithFriends: Boolean? = null
     ): SightingProgressOutcome {
         val now = System.currentTimeMillis()
         synchronized(lock) {
-            val currentMap = _progressByUser.value.toMutableMap()
-            val userMap = currentMap[userId].orEmpty().toMutableMap()
-            val existing = userMap[species.id]
+            val currentProgressMap = _progressByUser.value.toMutableMap()
+            val userProgressMap = currentProgressMap[userId].orEmpty().toMutableMap()
+            val existing = userProgressMap[species.id]
             val isFirstDiscovery = existing == null || !existing.discovered
             val newTotal = (existing?.count ?: 0) + count
             val pointsEarned = count.toLong() * species.pointsPerBird +
                 if (isFirstDiscovery) species.firstDiscoveryBonus.toLong() else 0L
+            val xpEarned = LevelSystem.xpForSighting(
+                rarity = species.rarity,
+                count = count,
+                isFirstDiscovery = isFirstDiscovery,
+                hasPhoto = photoId != null
+            )
 
-            userMap[species.id] = SpeciesProgressRecord(
+            val resolvedLabel = when {
+                !locationLabel.isNullOrBlank() -> locationLabel.trim().take(60)
+                latitude != null && longitude != null -> ThuringiaGeo.nearestLandmarkLabel(latitude, longitude)
+                else -> "Saalfeld/Thüringen"
+            }
+            val effectiveShare = shareLocationWithFriends ?: (_shareLocationsByUser.value[userId] ?: false)
+            val sightingId = "sight_${UUID.randomUUID().toString().take(12)}"
+
+            val entry = SightingEntry(
+                id = sightingId,
+                userId = userId,
+                speciesId = species.id,
+                count = count,
+                observedAtMillis = observedAtMillis,
+                latitude = latitude,
+                longitude = longitude,
+                locationLabel = resolvedLabel,
+                note = note.trim().take(240),
+                source = source,
+                photoId = photoId,
+                shareLocationWithFriends = effectiveShare
+            )
+
+            val sightingsMap = _sightingsByUser.value.toMutableMap()
+            val userSightings = sightingsMap[userId].orEmpty().toMutableList()
+            userSightings.add(0, entry)
+            sightingsMap[userId] = userSightings
+            _sightingsByUser.value = sightingsMap
+
+            if (photoId != null) {
+                val photosMap = _photosByUser.value.toMutableMap()
+                val updatedPhotos = photosMap[userId].orEmpty().map { p ->
+                    if (p.id == photoId) p.copy(speciesId = species.id, sightingId = sightingId) else p
+                }
+                photosMap[userId] = updatedPhotos
+                _photosByUser.value = photosMap
+            }
+
+            userProgressMap[species.id] = SpeciesProgressRecord(
                 speciesId = species.id,
                 rarity = species.rarity,
                 count = newTotal,
                 discovered = true,
-                firstDiscoveredAt = existing?.firstDiscoveredAt ?: now,
+                firstDiscoveredAt = existing?.firstDiscoveredAt ?: observedAtMillis.coerceAtMost(now),
                 updatedAt = now
             )
-            currentMap[userId] = userMap
-            _progressByUser.value = currentMap
+            currentProgressMap[userId] = userProgressMap
+            _progressByUser.value = currentProgressMap
 
             recomputeStatsLocked(
                 userId = userId,
-                progressList = userMap.values.toList(),
+                progressList = userProgressMap.values.toList(),
                 addedBirds = count,
                 addedPoints = pointsEarned
             )
             saveToPrefsLocked()
             return SightingProgressOutcome(
+                sightingId = sightingId,
                 newTotalForSpecies = newTotal,
                 pointsEarned = pointsEarned,
+                xpEarned = xpEarned,
                 isFirstDiscovery = isFirstDiscovery
             )
+        }
+    }
+
+    fun updateSighting(
+        userId: String,
+        sightingId: String,
+        newCount: Int,
+        newObservedAtMillis: Long,
+        newLatitude: Double?,
+        newLongitude: Double?,
+        newLocationLabel: String,
+        newNote: String,
+        speciesLookup: Map<String, BirdSpecies>
+    ): Result<Unit> {
+        if (newCount !in 1..10_000) {
+            return Result.failure(IllegalArgumentException("Anzahl muss zwischen 1 und 10.000 liegen."))
+        }
+        synchronized(lock) {
+            val sightingsMap = _sightingsByUser.value.toMutableMap()
+            val list = sightingsMap[userId].orEmpty()
+            if (list.none { it.id == sightingId }) {
+                return Result.failure(IllegalStateException("Beobachtung wurde nicht gefunden."))
+            }
+            val resolvedLabel = when {
+                newLocationLabel.isNotBlank() -> newLocationLabel.trim().take(60)
+                newLatitude != null && newLongitude != null -> ThuringiaGeo.nearestLandmarkLabel(newLatitude, newLongitude)
+                else -> "Saalfeld/Thüringen"
+            }
+            sightingsMap[userId] = list.map { item ->
+                if (item.id == sightingId) {
+                    item.copy(
+                        count = newCount,
+                        observedAtMillis = newObservedAtMillis,
+                        latitude = newLatitude,
+                        longitude = newLongitude,
+                        locationLabel = resolvedLabel,
+                        note = newNote.trim().take(240)
+                    )
+                } else {
+                    item
+                }
+            }
+            _sightingsByUser.value = sightingsMap
+            rebuildProgressAndStatsFromSightingsLocked(userId, speciesLookup)
+            saveToPrefsLocked()
+            return Result.success(Unit)
+        }
+    }
+
+    fun deleteSighting(
+        userId: String,
+        sightingId: String,
+        speciesLookup: Map<String, BirdSpecies>
+    ): Result<Unit> {
+        synchronized(lock) {
+            val sightingsMap = _sightingsByUser.value.toMutableMap()
+            val list = sightingsMap[userId].orEmpty()
+            val next = list.filterNot { it.id == sightingId }
+            if (next.size == list.size) {
+                return Result.failure(IllegalStateException("Beobachtung wurde nicht gefunden."))
+            }
+            sightingsMap[userId] = next
+            _sightingsByUser.value = sightingsMap
+            rebuildProgressAndStatsFromSightingsLocked(userId, speciesLookup)
+            saveToPrefsLocked()
+            return Result.success(Unit)
+        }
+    }
+
+    fun addPhotoRecord(
+        userId: String,
+        photoId: String,
+        speciesId: String?,
+        filePath: String,
+        caption: String = "",
+        sightingId: String? = null
+    ): SavedBirdPhoto {
+        val record = SavedBirdPhoto(
+            id = photoId,
+            userId = userId,
+            speciesId = speciesId,
+            filePath = filePath,
+            capturedAtMillis = System.currentTimeMillis(),
+            caption = caption.trim().take(120),
+            sightingId = sightingId
+        )
+        synchronized(lock) {
+            val map = _photosByUser.value.toMutableMap()
+            val list = map[userId].orEmpty().toMutableList()
+            list.add(0, record)
+            map[userId] = list
+            _photosByUser.value = map
+            saveToPrefsLocked()
+        }
+        return record
+    }
+
+    fun assignPhotoToSpecies(userId: String, photoId: String, speciesId: String?, caption: String? = null) {
+        synchronized(lock) {
+            val map = _photosByUser.value.toMutableMap()
+            val updated = map[userId].orEmpty().map { photo ->
+                if (photo.id == photoId) {
+                    photo.copy(
+                        speciesId = speciesId,
+                        caption = caption?.trim()?.take(120) ?: photo.caption
+                    )
+                } else {
+                    photo
+                }
+            }
+            map[userId] = updated
+            _photosByUser.value = map
+            saveToPrefsLocked()
+        }
+    }
+
+    fun deletePhotoRecord(userId: String, photoId: String): String? {
+        var removedPath: String? = null
+        synchronized(lock) {
+            val map = _photosByUser.value.toMutableMap()
+            val existing = map[userId].orEmpty()
+            removedPath = existing.firstOrNull { it.id == photoId }?.filePath
+            map[userId] = existing.filterNot { it.id == photoId }
+            _photosByUser.value = map
+
+            val sightingsMap = _sightingsByUser.value.toMutableMap()
+            sightingsMap[userId] = sightingsMap[userId].orEmpty().map { s ->
+                if (s.photoId == photoId) s.copy(photoId = null) else s
+            }
+            _sightingsByUser.value = sightingsMap
+            saveToPrefsLocked()
+        }
+        return removedPath
+    }
+
+    fun sendFriendRequest(fromUserId: String, target: PublicBirdProfile): Result<Unit> {
+        if (target.userId == fromUserId) {
+            return Result.failure(IllegalArgumentException("Du kannst dir keine Anfrage an dich selbst senden."))
+        }
+        synchronized(lock) {
+            val currentFriends = _friendsByOwner.value[fromUserId].orEmpty()
+            if (currentFriends.any { it.friendUid == target.userId }) {
+                return Result.failure(IllegalStateException("${target.username} ist bereits mit dir befreundet."))
+            }
+            val sender = _accounts.value.firstOrNull { it.userId == fromUserId }
+                ?: return Result.failure(IllegalStateException("Aktives Profil nicht gefunden."))
+
+            // If target already sent us a pending request, accept it immediately!
+            val incoming = _friendRequests.value.firstOrNull {
+                it.fromUserId == target.userId && it.toUserId == fromUserId && it.status == FriendRequestStatus.PENDING
+            }
+            if (incoming != null) {
+                acceptFriendRequestLocked(incoming.id)
+                saveToPrefsLocked()
+                return Result.success(Unit)
+            }
+
+            val alreadyPending = _friendRequests.value.any {
+                it.fromUserId == fromUserId && it.toUserId == target.userId && it.status == FriendRequestStatus.PENDING
+            }
+            if (alreadyPending) {
+                return Result.failure(IllegalStateException("Freundschaftsanfrage an ${target.username} wartet bereits."))
+            }
+
+            val req = FriendRequestDoc(
+                id = "freq_${UUID.randomUUID().toString().take(10)}",
+                fromUserId = fromUserId,
+                fromUsername = sender.username,
+                toUserId = target.userId,
+                toUsername = target.username,
+                status = FriendRequestStatus.PENDING,
+                createdAtMillis = System.currentTimeMillis()
+            )
+            _friendRequests.value = listOf(req) + _friendRequests.value
+            saveToPrefsLocked()
+            return Result.success(Unit)
+        }
+    }
+
+    fun acceptFriendRequest(requestId: String): Result<Unit> {
+        synchronized(lock) {
+            acceptFriendRequestLocked(requestId)
+            saveToPrefsLocked()
+        }
+        return Result.success(Unit)
+    }
+
+    fun declineFriendRequest(requestId: String): Result<Unit> {
+        synchronized(lock) {
+            _friendRequests.value = _friendRequests.value.map { req ->
+                if (req.id == requestId) req.copy(status = FriendRequestStatus.DECLINED) else req
+            }
+            saveToPrefsLocked()
+        }
+        return Result.success(Unit)
+    }
+
+    private fun acceptFriendRequestLocked(requestId: String) {
+        val targetReq = _friendRequests.value.firstOrNull { it.id == requestId } ?: return
+        _friendRequests.value = _friendRequests.value.map { req ->
+            if (req.id == requestId) req.copy(status = FriendRequestStatus.ACCEPTED) else req
+        }
+        addFriendLinkLocked(targetReq.fromUserId, targetReq.toUserId, targetReq.toUsername)
+        addFriendLinkLocked(targetReq.toUserId, targetReq.fromUserId, targetReq.fromUsername)
+    }
+
+    private fun addFriendLinkLocked(ownerUid: String, friendUid: String, friendUsername: String) {
+        val map = _friendsByOwner.value.toMutableMap()
+        val list = map[ownerUid].orEmpty().toMutableList()
+        if (list.none { it.friendUid == friendUid }) {
+            list.add(
+                FriendLinkDoc(
+                    docId = friendUid,
+                    userId = ownerUid,
+                    friendUid = friendUid,
+                    friendUsername = friendUsername
+                )
+            )
+            map[ownerUid] = list
+            _friendsByOwner.value = map
         }
     }
 
@@ -252,6 +592,7 @@ class LocalAccountStore private constructor(context: Context) {
             if (changed) {
                 currentMap[userId] = userMap
                 _progressByUser.value = currentMap
+                ensureSightingsBackfilledLocked(userId, userMap)
                 recomputeStatsLocked(
                     userId = userId,
                     progressList = userMap.values.toList(),
@@ -265,10 +606,11 @@ class LocalAccountStore private constructor(context: Context) {
 
     fun refreshStatsFromProgress(userId: String) {
         synchronized(lock) {
-            val progressList = _progressByUser.value[userId].orEmpty().values.toList()
+            val userMap = _progressByUser.value[userId].orEmpty()
+            ensureSightingsBackfilledLocked(userId, userMap)
             recomputeStatsLocked(
                 userId = userId,
-                progressList = progressList,
+                progressList = userMap.values.toList(),
                 addedBirds = 0,
                 addedPoints = 0L
             )
@@ -276,11 +618,80 @@ class LocalAccountStore private constructor(context: Context) {
         }
     }
 
+    private fun ensureSightingsBackfilledLocked(
+        userId: String,
+        progressMap: Map<String, SpeciesProgressRecord>
+    ) {
+        if (progressMap.isEmpty()) return
+        val existingSightings = _sightingsByUser.value[userId].orEmpty()
+        if (existingSightings.isNotEmpty()) return
+
+        val backfilled = progressMap.values
+            .filter { it.discovered && it.count > 0 }
+            .map { rec ->
+                SightingEntry(
+                    id = "legacy_${rec.speciesId}",
+                    userId = userId,
+                    speciesId = rec.speciesId,
+                    count = rec.count,
+                    observedAtMillis = rec.updatedAt.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                    latitude = null,
+                    longitude = null,
+                    locationLabel = "Saalfeld/Thüringen",
+                    note = "Übernommene Beobachtung",
+                    source = SightingSource.REGISTER,
+                    photoId = null,
+                    shareLocationWithFriends = false
+                )
+            }
+        if (backfilled.isNotEmpty()) {
+            val map = _sightingsByUser.value.toMutableMap()
+            map[userId] = backfilled
+            _sightingsByUser.value = map
+        }
+    }
+
+    private fun rebuildProgressAndStatsFromSightingsLocked(
+        userId: String,
+        speciesLookup: Map<String, BirdSpecies>
+    ) {
+        val sightings = _sightingsByUser.value[userId].orEmpty()
+        val grouped = sightings.groupBy { it.speciesId }
+        val rebuiltMap = mutableMapOf<String, SpeciesProgressRecord>()
+        grouped.forEach { (speciesId, entries) ->
+            val totalCount = entries.sumOf { it.count }
+            if (totalCount > 0) {
+                val rarity = speciesLookup[speciesId]?.rarity
+                    ?: _progressByUser.value[userId]?.get(speciesId)?.rarity
+                    ?: 1
+                rebuiltMap[speciesId] = SpeciesProgressRecord(
+                    speciesId = speciesId,
+                    rarity = rarity,
+                    count = totalCount,
+                    discovered = true,
+                    firstDiscoveredAt = entries.minOf { it.observedAtMillis },
+                    updatedAt = entries.maxOf { it.observedAtMillis }
+                )
+            }
+        }
+        val currentProgressMap = _progressByUser.value.toMutableMap()
+        currentProgressMap[userId] = rebuiltMap
+        _progressByUser.value = currentProgressMap
+        recomputeStatsLocked(
+            userId = userId,
+            progressList = rebuiltMap.values.toList(),
+            addedBirds = 0,
+            addedPoints = 0L,
+            recomputePeriodFromSightings = true
+        )
+    }
+
     private fun recomputeStatsLocked(
         userId: String,
         progressList: List<SpeciesProgressRecord>,
         addedBirds: Int,
-        addedPoints: Long
+        addedPoints: Long,
+        recomputePeriodFromSightings: Boolean = false
     ) {
         val totalBirds = progressList.sumOf { it.count }
         val totalSpecies = progressList.count { it.discovered }
@@ -301,6 +712,7 @@ class LocalAccountStore private constructor(context: Context) {
         val weekKey = PeriodKeys.currentWeekKey()
         val monthKey = PeriodKeys.currentMonthKey()
         val yearKey = PeriodKeys.currentYearKey()
+        val userSightings = _sightingsByUser.value[userId].orEmpty()
 
         val acc = _accounts.value.firstOrNull { it.userId == userId } ?: return
         ensurePublicProfileExistsLocked(acc)
@@ -308,37 +720,35 @@ class LocalAccountStore private constructor(context: Context) {
             if (profile.userId != userId) {
                 profile
             } else {
-                val baseWeekBirds = if (profile.weekKey == weekKey) profile.weekBirds else 0L
-                val baseWeekPoints = if (profile.weekKey == weekKey) profile.weekPoints else 0L
-                val baseMonthBirds = if (profile.monthKey == monthKey) profile.monthBirds else 0L
-                val baseMonthPoints = if (profile.monthKey == monthKey) profile.monthPoints else 0L
-                val baseYearBirds = if (profile.yearKey == yearKey) profile.yearBirds else 0L
-                val baseYearPoints = if (profile.yearKey == yearKey) profile.yearPoints else 0L
+                val periodStats =
+                    if (recomputePeriodFromSightings) {
+                        val wb = userSightings.filter { TimeWindows.isThisWeek(it.observedAtMillis) }.sumOf { it.count }.toLong()
+                        val mb = userSightings.filter { TimeWindows.isThisMonth(it.observedAtMillis) }.sumOf { it.count }.toLong()
+                        val yb = totalBirds.toLong()
+                        listOf(wb, wb * 15L, mb, mb * 15L, yb, totalPoints)
+                    } else {
+                        val baseWeekBirds = if (profile.weekKey == weekKey) profile.weekBirds else 0L
+                        val baseWeekPoints = if (profile.weekKey == weekKey) profile.weekPoints else 0L
+                        val baseMonthBirds = if (profile.monthKey == monthKey) profile.monthBirds else 0L
+                        val baseMonthPoints = if (profile.monthKey == monthKey) profile.monthPoints else 0L
+                        val baseYearBirds = if (profile.yearKey == yearKey) profile.yearBirds else 0L
+                        val baseYearPoints = if (profile.yearKey == yearKey) profile.yearPoints else 0L
 
-                val nextWeekBirds = maxOf(
-                    baseWeekBirds + addedBirds,
-                    if (totalBirds > 0 && baseWeekBirds == 0L && addedBirds == 0) totalBirds.toLong() else 0L
-                )
-                val nextWeekPoints = maxOf(
-                    baseWeekPoints + addedPoints,
-                    if (totalPoints > 0L && baseWeekPoints == 0L && addedPoints == 0L) totalPoints else 0L
-                )
-                val nextMonthBirds = maxOf(
-                    baseMonthBirds + addedBirds,
-                    if (totalBirds > 0 && baseMonthBirds == 0L && addedBirds == 0) totalBirds.toLong() else 0L
-                )
-                val nextMonthPoints = maxOf(
-                    baseMonthPoints + addedPoints,
-                    if (totalPoints > 0L && baseMonthPoints == 0L && addedPoints == 0L) totalPoints else 0L
-                )
-                val nextYearBirds = maxOf(
-                    baseYearBirds + addedBirds,
-                    if (totalBirds > 0 && baseYearBirds == 0L && addedBirds == 0) totalBirds.toLong() else 0L
-                )
-                val nextYearPoints = maxOf(
-                    baseYearPoints + addedPoints,
-                    if (totalPoints > 0L && baseYearPoints == 0L && addedPoints == 0L) totalPoints else 0L
-                )
+                        listOf(
+                            maxOf(baseWeekBirds + addedBirds, if (totalBirds > 0 && baseWeekBirds == 0L && addedBirds == 0) totalBirds.toLong() else 0L),
+                            maxOf(baseWeekPoints + addedPoints, if (totalPoints > 0L && baseWeekPoints == 0L && addedPoints == 0L) totalPoints else 0L),
+                            maxOf(baseMonthBirds + addedBirds, if (totalBirds > 0 && baseMonthBirds == 0L && addedBirds == 0) totalBirds.toLong() else 0L),
+                            maxOf(baseMonthPoints + addedPoints, if (totalPoints > 0L && baseMonthPoints == 0L && addedPoints == 0L) totalPoints else 0L),
+                            maxOf(baseYearBirds + addedBirds, if (totalBirds > 0 && baseYearBirds == 0L && addedBirds == 0) totalBirds.toLong() else 0L),
+                            maxOf(baseYearPoints + addedPoints, if (totalPoints > 0L && baseYearPoints == 0L && addedPoints == 0L) totalPoints else 0L)
+                        )
+                    }
+                val nextWeekBirds = periodStats[0]
+                val nextWeekPoints = periodStats[1]
+                val nextMonthBirds = periodStats[2]
+                val nextMonthPoints = periodStats[3]
+                val nextYearBirds = periodStats[4]
+                val nextYearPoints = periodStats[5]
 
                 profile.copy(
                     totalBirds = totalBirds.toLong(),
@@ -373,20 +783,7 @@ class LocalAccountStore private constructor(context: Context) {
             return Result.failure(IllegalArgumentException("Du kannst dich nicht selbst als Freund hinzufügen."))
         }
         synchronized(lock) {
-            val currentMap = _friendsByOwner.value.toMutableMap()
-            val list = currentMap[userId].orEmpty().toMutableList()
-            if (list.none { it.friendUid == target.userId }) {
-                list.add(
-                    FriendLinkDoc(
-                        docId = target.userId,
-                        userId = userId,
-                        friendUid = target.userId,
-                        friendUsername = target.username
-                    )
-                )
-            }
-            currentMap[userId] = list
-            _friendsByOwner.value = currentMap
+            addFriendLinkLocked(userId, target.userId, target.username)
             saveToPrefsLocked()
         }
         return Result.success(Unit)
@@ -395,8 +792,8 @@ class LocalAccountStore private constructor(context: Context) {
     fun removeFriend(userId: String, friendUid: String): Result<Unit> {
         synchronized(lock) {
             val currentMap = _friendsByOwner.value.toMutableMap()
-            val list = currentMap[userId].orEmpty().filterNot { it.friendUid == friendUid }
-            currentMap[userId] = list
+            currentMap[userId] = currentMap[userId].orEmpty().filterNot { it.friendUid == friendUid }
+            currentMap[friendUid] = currentMap[friendUid].orEmpty().filterNot { it.friendUid == userId }
             _friendsByOwner.value = currentMap
             saveToPrefsLocked()
         }
@@ -540,11 +937,107 @@ class LocalAccountStore private constructor(context: Context) {
                 loadedProgress[uid] = map
             }
 
+            val sightingsObj = root.optJSONObject("sightingsByUser") ?: JSONObject()
+            val loadedSightings = mutableMapOf<String, List<SightingEntry>>()
+            val sUsers = sightingsObj.keys()
+            while (sUsers.hasNext()) {
+                val uid = sUsers.next()
+                val arr = sightingsObj.optJSONArray(uid) ?: JSONArray()
+                val list = buildList(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.getJSONObject(i)
+                        val srcName = item.optString("source", SightingSource.REGISTER.name)
+                        val src = SightingSource.entries.firstOrNull { it.name == srcName } ?: SightingSource.REGISTER
+                        val hasLat = item.has("latitude") && !item.isNull("latitude")
+                        val hasLon = item.has("longitude") && !item.isNull("longitude")
+                        add(
+                            SightingEntry(
+                                id = item.optString("id"),
+                                userId = uid,
+                                speciesId = item.optString("speciesId"),
+                                count = item.optInt("count", 1),
+                                observedAtMillis = item.optLong("observedAtMillis", 0L),
+                                latitude = if (hasLat) item.optDouble("latitude") else null,
+                                longitude = if (hasLon) item.optDouble("longitude") else null,
+                                locationLabel = item.optString("locationLabel", "Saalfeld/Thüringen"),
+                                note = item.optString("note", ""),
+                                source = src,
+                                photoId = item.optString("photoId", "").takeIf { it.isNotBlank() },
+                                shareLocationWithFriends = item.optBoolean("shareLocationWithFriends", false)
+                            )
+                        )
+                    }
+                }
+                loadedSightings[uid] = list
+            }
+
+            val photosObj = root.optJSONObject("photosByUser") ?: JSONObject()
+            val loadedPhotos = mutableMapOf<String, List<SavedBirdPhoto>>()
+            val phUsers = photosObj.keys()
+            while (phUsers.hasNext()) {
+                val uid = phUsers.next()
+                val arr = photosObj.optJSONArray(uid) ?: JSONArray()
+                val list = buildList(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.getJSONObject(i)
+                        add(
+                            SavedBirdPhoto(
+                                id = item.optString("id"),
+                                userId = uid,
+                                speciesId = item.optString("speciesId", "").takeIf { it.isNotBlank() },
+                                filePath = item.optString("filePath"),
+                                capturedAtMillis = item.optLong("capturedAtMillis", 0L),
+                                caption = item.optString("caption", ""),
+                                sightingId = item.optString("sightingId", "").takeIf { it.isNotBlank() }
+                            )
+                        )
+                    }
+                }
+                loadedPhotos[uid] = list
+            }
+
+            val reqArr = root.optJSONArray("friendRequests") ?: JSONArray()
+            val loadedRequests = buildList(reqArr.length()) {
+                for (i in 0 until reqArr.length()) {
+                    val item = reqArr.getJSONObject(i)
+                    val stName = item.optString("status", FriendRequestStatus.PENDING.name)
+                    val st = FriendRequestStatus.entries.firstOrNull { it.name == stName } ?: FriendRequestStatus.PENDING
+                    add(
+                        FriendRequestDoc(
+                            id = item.optString("id"),
+                            fromUserId = item.optString("fromUserId"),
+                            fromUsername = item.optString("fromUsername"),
+                            toUserId = item.optString("toUserId"),
+                            toUsername = item.optString("toUsername"),
+                            status = st,
+                            createdAtMillis = item.optLong("createdAtMillis", 0L)
+                        )
+                    )
+                }
+            }
+
+            val shareObj = root.optJSONObject("shareLocationsByUser") ?: JSONObject()
+            val loadedShare = mutableMapOf<String, Boolean>()
+            val shKeys = shareObj.keys()
+            while (shKeys.hasNext()) {
+                val uid = shKeys.next()
+                loadedShare[uid] = shareObj.optBoolean(uid, false)
+            }
+
             _accounts.value = loadedAccounts
             _publicProfiles.value = loadedProfiles
             _friendsByOwner.value = loadedFriends
             _progressByUser.value = loadedProgress
+            _sightingsByUser.value = loadedSightings
+            _photosByUser.value = loadedPhotos
+            _friendRequests.value = loadedRequests
+            _shareLocationsByUser.value = loadedShare
             _activeUserId.value = active?.takeIf { uid -> loadedAccounts.any { it.userId == uid } }
+
+            // Backfill legacy progress into sightings if needed
+            loadedAccounts.forEach { acc ->
+                ensureSightingsBackfilledLocked(acc.userId, _progressByUser.value[acc.userId].orEmpty())
+            }
         } catch (_: Exception) {
         }
     }
@@ -636,12 +1129,83 @@ class LocalAccountStore private constructor(context: Context) {
             }
         }
 
+        val sightingsObj = JSONObject().apply {
+            _sightingsByUser.value.forEach { (uid, list) ->
+                val arr = JSONArray().apply {
+                    list.forEach { s ->
+                        put(
+                            JSONObject().apply {
+                                put("id", s.id)
+                                put("speciesId", s.speciesId)
+                                put("count", s.count)
+                                put("observedAtMillis", s.observedAtMillis)
+                                if (s.latitude != null) put("latitude", s.latitude)
+                                if (s.longitude != null) put("longitude", s.longitude)
+                                put("locationLabel", s.locationLabel)
+                                put("note", s.note)
+                                put("source", s.source.name)
+                                if (s.photoId != null) put("photoId", s.photoId)
+                                put("shareLocationWithFriends", s.shareLocationWithFriends)
+                            }
+                        )
+                    }
+                }
+                put(uid, arr)
+            }
+        }
+
+        val photosObj = JSONObject().apply {
+            _photosByUser.value.forEach { (uid, list) ->
+                val arr = JSONArray().apply {
+                    list.forEach { ph ->
+                        put(
+                            JSONObject().apply {
+                                put("id", ph.id)
+                                if (ph.speciesId != null) put("speciesId", ph.speciesId)
+                                put("filePath", ph.filePath)
+                                put("capturedAtMillis", ph.capturedAtMillis)
+                                put("caption", ph.caption)
+                                if (ph.sightingId != null) put("sightingId", ph.sightingId)
+                            }
+                        )
+                    }
+                }
+                put(uid, arr)
+            }
+        }
+
+        val reqArr = JSONArray().apply {
+            _friendRequests.value.forEach { req ->
+                put(
+                    JSONObject().apply {
+                        put("id", req.id)
+                        put("fromUserId", req.fromUserId)
+                        put("fromUsername", req.fromUsername)
+                        put("toUserId", req.toUserId)
+                        put("toUsername", req.toUsername)
+                        put("status", req.status.name)
+                        put("createdAtMillis", req.createdAtMillis)
+                    }
+                )
+            }
+        }
+
+        val shareObj = JSONObject().apply {
+            _shareLocationsByUser.value.forEach { (uid, enabled) ->
+                put(uid, enabled)
+            }
+        }
+
         val root = JSONObject().apply {
             put("activeUserId", _activeUserId.value ?: "")
             put("accounts", accArr)
             put("publicProfiles", profArr)
             put("friendsByOwner", friendsObj)
             put("progressByUser", progressObj)
+            put("sightingsByUser", sightingsObj)
+            put("photosByUser", photosObj)
+            put("friendRequests", reqArr)
+            put("shareLocationsByUser", shareObj)
         }
 
         prefs.edit().putString(KEY_STATE_JSON, root.toString()).apply()

@@ -1,15 +1,25 @@
 package com.example.ui.viewmodel
 
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.model.BadgeProgress
 import com.example.data.model.BirdSpecies
 import com.example.data.model.BirdWithProgress
+import com.example.data.model.ChallengeProgress
+import com.example.data.model.FriendActivityEntry
 import com.example.data.model.FriendLinkDoc
+import com.example.data.model.FriendRequestDoc
+import com.example.data.model.LevelProgress
+import com.example.data.model.LevelSystem
 import com.example.data.model.PeriodKeys
 import com.example.data.model.PersonalStats
 import com.example.data.model.PublicBirdProfile
+import com.example.data.model.SavedBirdPhoto
+import com.example.data.model.SightingEntry
 import com.example.data.model.SightingSource
+import com.example.data.model.TimeWindows
 import com.example.data.model.UserAccount
 import com.example.data.remote.BirdRepository
 import com.example.data.remote.SightingResult
@@ -21,6 +31,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -38,6 +51,20 @@ enum class LeaderboardScope(val label: String) {
     ALL_USERS("Gesamtliste"),
     FRIENDS_ONLY("Nur Freunde")
 }
+
+data class StatsSummary(
+    val todayBirds: Int = 0,
+    val todaySpecies: Int = 0,
+    val weekBirds: Int = 0,
+    val weekSpecies: Int = 0,
+    val monthBirds: Int = 0,
+    val monthSpecies: Int = 0,
+    val totalCatalogSpecies: Int = 340,
+    val completionPercent: Float = 0f,
+    val topSpecies: List<BirdWithProgress> = emptyList(),
+    val rarestDiscovered: List<BirdWithProgress> = emptyList(),
+    val dailyLast7Days: List<Pair<String, Int>> = emptyList()
+)
 
 class SaalfeldViewModel(
     private val repository: BirdRepository,
@@ -80,6 +107,48 @@ class SaalfeldViewModel(
         initialValue = PersonalStats()
     )
 
+    val userSightings: StateFlow<List<SightingEntry>> = repository.observeUserSightings(currentUserId)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
+    val userPhotos: StateFlow<List<SavedBirdPhoto>> = repository.observeUserPhotos(currentUserId)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
+    val friendRequests: StateFlow<List<FriendRequestDoc>> = repository.observeFriendRequests(currentUserId)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
+    val friendActivities: StateFlow<List<FriendActivityEntry>> = repository.observeFriendActivities(currentUserId)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
+    val sharedMapSightings: StateFlow<List<SightingEntry>> = repository.observeSharedMapSightings(currentUserId)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
+    val shareLocationEnabled: StateFlow<Boolean> = repository.observeShareLocationEnabled(currentUserId)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = false
+        )
+
     val publicProfilesState: StateFlow<UiState<List<PublicBirdProfile>>> = repository.observePublicProfiles()
         .map<List<PublicBirdProfile>, UiState<List<PublicBirdProfile>>> { profiles ->
             UiState.Success(
@@ -104,6 +173,146 @@ class SaalfeldViewModel(
             initialValue = UiState.Loading
         )
 
+    val levelProgress: StateFlow<LevelProgress> = combine(
+        userSightings,
+        allBirds,
+        userPhotos
+    ) { sightings, birds, photos ->
+        val rarityById = birds.associate { it.species.id to it.species.rarity }
+        if (sightings.isEmpty()) {
+            val fallbackXp = birds.filter { it.discovered }.sumOf {
+                LevelSystem.xpForSighting(it.species.rarity, it.count.coerceAtLeast(1), true, false)
+            } + photos.size * 25L
+            return@combine LevelSystem.computeProgress(fallbackXp)
+        }
+        val seenSpecies = mutableSetOf<String>()
+        var xp = 0L
+        sightings.sortedBy { it.observedAtMillis }.forEach { entry ->
+            val first = seenSpecies.add(entry.speciesId)
+            val rarity = rarityById[entry.speciesId] ?: 1
+            xp += LevelSystem.xpForSighting(
+                rarity = rarity,
+                count = entry.count,
+                isFirstDiscovery = first,
+                hasPhoto = entry.photoId != null
+            )
+        }
+        xp += photos.count { it.sightingId == null } * 25L
+        LevelSystem.computeProgress(xp)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = LevelSystem.computeProgress(0L)
+    )
+
+    val badges: StateFlow<List<BadgeProgress>> = combine(
+        allBirds,
+        userPhotos,
+        userSightings,
+        friendsState
+    ) { birds, photos, sightings, friendsUi ->
+        val discoveredCount = birds.count { it.discovered }
+        val totalBirds = birds.sumOf { it.count }
+        val rareSpecies = birds.count { it.discovered && it.species.rarity >= 4 }
+        val mappedCount = sightings.count { it.latitude != null && it.longitude != null }
+        val friendCount = (friendsUi as? UiState.Success)?.data?.size ?: 0
+        LevelSystem.computeBadges(
+            discoveredSpeciesCount = discoveredCount,
+            totalBirdsCount = totalBirds,
+            rareSpeciesCount = rareSpecies,
+            photoCount = photos.size,
+            mappedSightingCount = mappedCount,
+            friendsCount = friendCount
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = emptyList()
+    )
+
+    val challenges: StateFlow<List<ChallengeProgress>> = combine(
+        userSightings,
+        friendActivities,
+        allBirds,
+        userPhotos
+    ) { sightings, activities, birds, photos ->
+        val todayBirds = sightings.filter { TimeWindows.isToday(it.observedAtMillis) }.sumOf { it.count }
+        val weekBirds = sightings.filter { TimeWindows.isThisWeek(it.observedAtMillis) }.sumOf { it.count }
+        val friendsWeekBirds = activities.filter { TimeWindows.isThisWeek(it.observedAtMillis) }.sumOf { it.count }
+        val rareDisc = birds.count { it.discovered && it.species.rarity >= 3 }
+        LevelSystem.computeChallenges(
+            todayBirds = todayBirds,
+            weekBirds = weekBirds,
+            weekWithFriendsBirds = weekBirds + friendsWeekBirds,
+            rareDiscoveries = rareDisc,
+            photosSaved = photos.size
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = emptyList()
+    )
+
+    val statsSummary: StateFlow<StatsSummary> = combine(
+        userSightings,
+        allBirds
+    ) { sightings, birds ->
+        val now = System.currentTimeMillis()
+        val todayEntries = sightings.filter { TimeWindows.isToday(it.observedAtMillis, now) }
+        val weekEntries = sightings.filter { TimeWindows.isThisWeek(it.observedAtMillis, now) }
+        val monthEntries = sightings.filter { TimeWindows.isThisMonth(it.observedAtMillis, now) }
+
+        val discovered = birds.filter { it.discovered }
+        val totalCatalog = birds.size.coerceAtLeast(340)
+        val completionPct = (discovered.size.toFloat() / totalCatalog.toFloat()) * 100f
+
+        val topSpecies = discovered.sortedWith(
+            compareByDescending<BirdWithProgress> { it.count }
+                .thenByDescending { it.species.rarity }
+        ).take(5)
+
+        val rarest = discovered.sortedWith(
+            compareByDescending<BirdWithProgress> { it.species.rarity }
+                .thenByDescending { it.count }
+        ).take(5)
+
+        val dayFormat = SimpleDateFormat("EE", Locale.GERMANY)
+        val dailyBars = (6 downTo 0).map { offset ->
+            val dayStart = Calendar.getInstance(Locale.GERMANY).apply {
+                timeInMillis = now
+                add(Calendar.DAY_OF_YEAR, -offset)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val dayEnd = dayStart.timeInMillis + 86_400_000L
+            val label = dayFormat.format(dayStart.time).take(2)
+            val total = sightings.filter {
+                it.observedAtMillis >= dayStart.timeInMillis && it.observedAtMillis < dayEnd
+            }.sumOf { it.count }
+            label to total
+        }
+
+        StatsSummary(
+            todayBirds = todayEntries.sumOf { it.count },
+            todaySpecies = todayEntries.map { it.speciesId }.distinct().size,
+            weekBirds = weekEntries.sumOf { it.count },
+            weekSpecies = weekEntries.map { it.speciesId }.distinct().size,
+            monthBirds = monthEntries.sumOf { it.count },
+            monthSpecies = monthEntries.map { it.speciesId }.distinct().size,
+            totalCatalogSpecies = totalCatalog,
+            completionPercent = completionPct,
+            topSpecies = topSpecies,
+            rarestDiscovered = rarest,
+            dailyLast7Days = dailyBars
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = StatsSummary()
+    )
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
@@ -124,7 +333,8 @@ class SaalfeldViewModel(
             val matchesQuery = q.isEmpty() ||
                 item.species.germanName.lowercase().contains(q) ||
                 item.species.scientificName.lowercase().contains(q) ||
-                item.species.family.lowercase().contains(q)
+                item.species.family.lowercase().contains(q) ||
+                item.species.habitat.lowercase().contains(q)
             val matchesRarity = rarity == null || item.species.rarity == rarity
             val matchesDiscovery = when (filter) {
                 DiscoveryFilter.ALL -> true
@@ -215,6 +425,12 @@ class SaalfeldViewModel(
         species: BirdSpecies,
         count: Int,
         source: SightingSource,
+        observedAtMillis: Long = System.currentTimeMillis(),
+        latitude: Double? = null,
+        longitude: Double? = null,
+        locationLabel: String? = null,
+        note: String = "",
+        photoId: String? = null,
         onComplete: (SightingResult) -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -223,17 +439,113 @@ class SaalfeldViewModel(
                 userId = currentUserId,
                 species = species,
                 count = count,
-                source = source
+                source = source,
+                observedAtMillis = observedAtMillis,
+                latitude = latitude,
+                longitude = longitude,
+                locationLabel = locationLabel,
+                note = note,
+                photoId = photoId
             )
             _isBusy.value = false
             result.onSuccess { outcome ->
                 val discoveryNote = if (outcome.isFirstDiscovery) " · Neue Art entdeckt!" else ""
                 _feedbackMessage.value =
-                    "${outcome.addedCount}× ${species.germanName} (+${outcome.pointsEarned} Pkt)$discoveryNote"
+                    "${outcome.addedCount}× ${species.germanName} (+${outcome.xpEarned} XP)$discoveryNote"
                 onComplete(outcome)
             }.onFailure { err ->
                 _feedbackMessage.value = err.localizedMessage ?: "Beobachtung konnte nicht gespeichert werden."
             }
+        }
+    }
+
+    fun updateSighting(
+        sightingId: String,
+        newCount: Int,
+        newObservedAtMillis: Long,
+        newLatitude: Double?,
+        newLongitude: Double?,
+        newLocationLabel: String,
+        newNote: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        val result = repository.updateSighting(
+            userId = currentUserId,
+            sightingId = sightingId,
+            newCount = newCount,
+            newObservedAtMillis = newObservedAtMillis,
+            newLatitude = newLatitude,
+            newLongitude = newLongitude,
+            newLocationLabel = newLocationLabel,
+            newNote = newNote
+        )
+        result.onSuccess {
+            _feedbackMessage.value = "Beobachtung aktualisiert."
+            onSuccess()
+        }.onFailure { err ->
+            _feedbackMessage.value = err.localizedMessage ?: "Beobachtung konnte nicht aktualisiert werden."
+        }
+    }
+
+    fun deleteSighting(sightingId: String, onSuccess: () -> Unit = {}) {
+        val result = repository.deleteSighting(currentUserId, sightingId)
+        result.onSuccess {
+            _feedbackMessage.value = "Beobachtung gelöscht."
+            onSuccess()
+        }.onFailure { err ->
+            _feedbackMessage.value = err.localizedMessage ?: "Beobachtung konnte nicht gelöscht werden."
+        }
+    }
+
+    fun saveBirdPhoto(
+        bitmap: Bitmap,
+        species: BirdSpecies?,
+        caption: String = "",
+        sightingId: String? = null,
+        showFeedback: Boolean = true,
+        onSaved: (SavedBirdPhoto) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = repository.saveCompressedPhoto(
+                userId = currentUserId,
+                bitmap = bitmap,
+                species = species,
+                caption = caption,
+                sightingId = sightingId
+            )
+            result.onSuccess { photo ->
+                if (showFeedback) {
+                    val label = species?.germanName ?: "Ohne Artzuordnung"
+                    _feedbackMessage.value = "Foto gespeichert ($label)."
+                }
+                onSaved(photo)
+            }.onFailure { err ->
+                _feedbackMessage.value = err.localizedMessage ?: "Foto konnte nicht gespeichert werden."
+            }
+        }
+    }
+
+    fun assignPhotoToSpecies(photoId: String, species: BirdSpecies?, caption: String? = null) {
+        repository.assignPhotoToSpecies(currentUserId, photoId, species?.id, caption)
+        val label = species?.germanName ?: "Ohne Zuordnung"
+        _feedbackMessage.value = "Foto zugeordnet: $label"
+    }
+
+    fun deletePhoto(photoId: String) {
+        val result = repository.deletePhoto(currentUserId, photoId)
+        result.onSuccess {
+            _feedbackMessage.value = "Foto aus Album entfernt."
+        }.onFailure { err ->
+            _feedbackMessage.value = err.localizedMessage ?: "Foto konnte nicht gelöscht werden."
+        }
+    }
+
+    fun setShareLocationEnabled(enabled: Boolean) {
+        repository.setShareLocationEnabled(currentUserId, enabled)
+        _feedbackMessage.value = if (enabled) {
+            "Fundorte werden für verbundene Freunde freigegeben."
+        } else {
+            "Deine Fundorte bleiben jetzt vollständig privat."
         }
     }
 
@@ -244,13 +556,33 @@ class SaalfeldViewModel(
         }
     }
 
-    fun addFriend(target: PublicBirdProfile) {
-        val result = repository.addFriend(currentUserId, target)
+    fun sendFriendRequest(target: PublicBirdProfile) {
+        val result = repository.sendFriendRequest(currentUserId, target)
         result.onSuccess {
-            _feedbackMessage.value = "${target.username} als Freund hinzugefügt."
+            _feedbackMessage.value = "Freundschaftsanfrage an ${target.username} gesendet."
         }.onFailure { err ->
-            _feedbackMessage.value = err.localizedMessage ?: "Freund konnte nicht hinzugefügt werden."
+            _feedbackMessage.value = err.localizedMessage ?: "Anfrage konnte nicht gesendet werden."
         }
+    }
+
+    fun acceptFriendRequest(requestId: String, fromUsername: String) {
+        val result = repository.acceptFriendRequest(requestId)
+        result.onSuccess {
+            _feedbackMessage.value = "$fromUsername ist jetzt mit dir befreundet."
+        }.onFailure { err ->
+            _feedbackMessage.value = err.localizedMessage ?: "Anfrage konnte nicht angenommen werden."
+        }
+    }
+
+    fun declineFriendRequest(requestId: String) {
+        val result = repository.declineFriendRequest(requestId)
+        result.onSuccess {
+            _feedbackMessage.value = "Anfrage abgelehnt."
+        }
+    }
+
+    fun addFriend(target: PublicBirdProfile) {
+        sendFriendRequest(target)
     }
 
     fun removeFriend(friendUid: String, username: String) {
