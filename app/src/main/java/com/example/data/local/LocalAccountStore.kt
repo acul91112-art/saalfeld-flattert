@@ -2,17 +2,35 @@ package com.example.data.local
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.data.model.BirdSpecies
 import com.example.data.model.FriendLinkDoc
 import com.example.data.model.PeriodKeys
 import com.example.data.model.PublicBirdProfile
 import com.example.data.model.UserAccount
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.Locale
+
+data class SpeciesProgressRecord(
+    val speciesId: String,
+    val rarity: Int,
+    val count: Int,
+    val discovered: Boolean,
+    val firstDiscoveredAt: Long,
+    val updatedAt: Long
+)
+
+data class SightingProgressOutcome(
+    val newTotalForSpecies: Int,
+    val pointsEarned: Long,
+    val isFirstDiscovery: Boolean
+)
 
 class LocalAccountStore private constructor(context: Context) {
     private val prefs: SharedPreferences =
@@ -31,8 +49,19 @@ class LocalAccountStore private constructor(context: Context) {
     private val _friendsByOwner = MutableStateFlow<Map<String, List<FriendLinkDoc>>>(emptyMap())
     val friendsByOwner: StateFlow<Map<String, List<FriendLinkDoc>>> = _friendsByOwner.asStateFlow()
 
+    private val _progressByUser = MutableStateFlow<Map<String, Map<String, SpeciesProgressRecord>>>(emptyMap())
+    val progressByUser: StateFlow<Map<String, Map<String, SpeciesProgressRecord>>> = _progressByUser.asStateFlow()
+
     init {
         loadFromPrefs()
+    }
+
+    fun observeUserProgress(userId: String): Flow<Map<String, SpeciesProgressRecord>> {
+        return progressByUser.map { it[userId].orEmpty() }
+    }
+
+    fun getUserProgressSnapshot(userId: String): Map<String, SpeciesProgressRecord> {
+        return _progressByUser.value[userId].orEmpty()
     }
 
     fun signInWithName(
@@ -166,75 +195,176 @@ class LocalAccountStore private constructor(context: Context) {
         }
     }
 
-    fun updateStats(
+    fun recordSighting(
         userId: String,
-        totalBirds: Int,
-        totalSpecies: Int,
-        totalPoints: Long,
-        r1Species: Int,
-        r2Species: Int,
-        r3Species: Int,
-        r4Species: Int,
-        r5Species: Int,
-        r1Birds: Int,
-        r2Birds: Int,
-        r3Birds: Int,
-        r4Birds: Int,
-        r5Birds: Int,
-        addedBirds: Int = 0,
-        addedPoints: Long = 0L,
-        weekKey: String = PeriodKeys.currentWeekKey(),
-        monthKey: String = PeriodKeys.currentMonthKey(),
-        yearKey: String = PeriodKeys.currentYearKey()
-    ) {
+        species: BirdSpecies,
+        count: Int
+    ): SightingProgressOutcome {
+        val now = System.currentTimeMillis()
         synchronized(lock) {
-            val acc = _accounts.value.firstOrNull { it.userId == userId } ?: return
-            ensurePublicProfileExistsLocked(acc)
-            _publicProfiles.value = _publicProfiles.value.map { profile ->
-                if (profile.userId != userId) {
-                    profile
-                } else {
-                    val baseWeekBirds = if (profile.weekKey == weekKey) profile.weekBirds else 0L
-                    val baseWeekPoints = if (profile.weekKey == weekKey) profile.weekPoints else 0L
-                    val baseMonthBirds = if (profile.monthKey == monthKey) profile.monthBirds else 0L
-                    val baseMonthPoints = if (profile.monthKey == monthKey) profile.monthPoints else 0L
-                    val baseYearBirds = if (profile.yearKey == yearKey) profile.yearBirds else 0L
-                    val baseYearPoints = if (profile.yearKey == yearKey) profile.yearPoints else 0L
+            val currentMap = _progressByUser.value.toMutableMap()
+            val userMap = currentMap[userId].orEmpty().toMutableMap()
+            val existing = userMap[species.id]
+            val isFirstDiscovery = existing == null || !existing.discovered
+            val newTotal = (existing?.count ?: 0) + count
+            val pointsEarned = count.toLong() * species.pointsPerBird +
+                if (isFirstDiscovery) species.firstDiscoveryBonus.toLong() else 0L
 
-                    val nextWeekBirds = maxOf(baseWeekBirds + addedBirds, if (totalBirds > 0 && baseWeekBirds == 0L && addedBirds == 0) totalBirds.toLong() else 0L)
-                    val nextWeekPoints = maxOf(baseWeekPoints + addedPoints, if (totalPoints > 0L && baseWeekPoints == 0L && addedPoints == 0L) totalPoints else 0L)
-                    val nextMonthBirds = maxOf(baseMonthBirds + addedBirds, if (totalBirds > 0 && baseMonthBirds == 0L && addedBirds == 0) totalBirds.toLong() else 0L)
-                    val nextMonthPoints = maxOf(baseMonthPoints + addedPoints, if (totalPoints > 0L && baseMonthPoints == 0L && addedPoints == 0L) totalPoints else 0L)
-                    val nextYearBirds = maxOf(baseYearBirds + addedBirds, if (totalBirds > 0 && baseYearBirds == 0L && addedBirds == 0) totalBirds.toLong() else 0L)
-                    val nextYearPoints = maxOf(baseYearPoints + addedPoints, if (totalPoints > 0L && baseYearPoints == 0L && addedPoints == 0L) totalPoints else 0L)
+            userMap[species.id] = SpeciesProgressRecord(
+                speciesId = species.id,
+                rarity = species.rarity,
+                count = newTotal,
+                discovered = true,
+                firstDiscoveredAt = existing?.firstDiscoveredAt ?: now,
+                updatedAt = now
+            )
+            currentMap[userId] = userMap
+            _progressByUser.value = currentMap
 
-                    profile.copy(
-                        totalBirds = totalBirds.toLong(),
-                        totalSpecies = totalSpecies.toLong(),
-                        totalPoints = totalPoints,
-                        rarity1Species = r1Species.toLong(),
-                        rarity2Species = r2Species.toLong(),
-                        rarity3Species = r3Species.toLong(),
-                        rarity4Species = r4Species.toLong(),
-                        rarity5Species = r5Species.toLong(),
-                        rarity1Birds = r1Birds.toLong(),
-                        rarity2Birds = r2Birds.toLong(),
-                        rarity3Birds = r3Birds.toLong(),
-                        rarity4Birds = r4Birds.toLong(),
-                        rarity5Birds = r5Birds.toLong(),
-                        weekKey = weekKey,
-                        weekBirds = nextWeekBirds,
-                        weekPoints = nextWeekPoints,
-                        monthKey = monthKey,
-                        monthBirds = nextMonthBirds,
-                        monthPoints = nextMonthPoints,
-                        yearKey = yearKey,
-                        yearBirds = nextYearBirds,
-                        yearPoints = nextYearPoints
-                    )
+            recomputeStatsLocked(
+                userId = userId,
+                progressList = userMap.values.toList(),
+                addedBirds = count,
+                addedPoints = pointsEarned
+            )
+            saveToPrefsLocked()
+            return SightingProgressOutcome(
+                newTotalForSpecies = newTotal,
+                pointsEarned = pointsEarned,
+                isFirstDiscovery = isFirstDiscovery
+            )
+        }
+    }
+
+    fun importProgressIfMissing(userId: String, records: List<SpeciesProgressRecord>) {
+        if (records.isEmpty()) return
+        synchronized(lock) {
+            val currentMap = _progressByUser.value.toMutableMap()
+            val userMap = currentMap[userId].orEmpty().toMutableMap()
+            var changed = false
+            records.forEach { incoming ->
+                val existing = userMap[incoming.speciesId]
+                if (existing == null || incoming.count > existing.count) {
+                    userMap[incoming.speciesId] = incoming
+                    changed = true
                 }
             }
+            if (changed) {
+                currentMap[userId] = userMap
+                _progressByUser.value = currentMap
+                recomputeStatsLocked(
+                    userId = userId,
+                    progressList = userMap.values.toList(),
+                    addedBirds = 0,
+                    addedPoints = 0L
+                )
+                saveToPrefsLocked()
+            }
+        }
+    }
+
+    fun refreshStatsFromProgress(userId: String) {
+        synchronized(lock) {
+            val progressList = _progressByUser.value[userId].orEmpty().values.toList()
+            recomputeStatsLocked(
+                userId = userId,
+                progressList = progressList,
+                addedBirds = 0,
+                addedPoints = 0L
+            )
             saveToPrefsLocked()
+        }
+    }
+
+    private fun recomputeStatsLocked(
+        userId: String,
+        progressList: List<SpeciesProgressRecord>,
+        addedBirds: Int,
+        addedPoints: Long
+    ) {
+        val totalBirds = progressList.sumOf { it.count }
+        val totalSpecies = progressList.count { it.discovered }
+        val totalPoints = progressList.sumOf { item ->
+            item.count.toLong() * (item.rarity * 10L) + if (item.discovered) item.rarity * 50L else 0L
+        }
+        val r1Species = progressList.count { it.discovered && it.rarity == 1 }
+        val r2Species = progressList.count { it.discovered && it.rarity == 2 }
+        val r3Species = progressList.count { it.discovered && it.rarity == 3 }
+        val r4Species = progressList.count { it.discovered && it.rarity == 4 }
+        val r5Species = progressList.count { it.discovered && it.rarity == 5 }
+        val r1Birds = progressList.filter { it.rarity == 1 }.sumOf { it.count }
+        val r2Birds = progressList.filter { it.rarity == 2 }.sumOf { it.count }
+        val r3Birds = progressList.filter { it.rarity == 3 }.sumOf { it.count }
+        val r4Birds = progressList.filter { it.rarity == 4 }.sumOf { it.count }
+        val r5Birds = progressList.filter { it.rarity == 5 }.sumOf { it.count }
+
+        val weekKey = PeriodKeys.currentWeekKey()
+        val monthKey = PeriodKeys.currentMonthKey()
+        val yearKey = PeriodKeys.currentYearKey()
+
+        val acc = _accounts.value.firstOrNull { it.userId == userId } ?: return
+        ensurePublicProfileExistsLocked(acc)
+        _publicProfiles.value = _publicProfiles.value.map { profile ->
+            if (profile.userId != userId) {
+                profile
+            } else {
+                val baseWeekBirds = if (profile.weekKey == weekKey) profile.weekBirds else 0L
+                val baseWeekPoints = if (profile.weekKey == weekKey) profile.weekPoints else 0L
+                val baseMonthBirds = if (profile.monthKey == monthKey) profile.monthBirds else 0L
+                val baseMonthPoints = if (profile.monthKey == monthKey) profile.monthPoints else 0L
+                val baseYearBirds = if (profile.yearKey == yearKey) profile.yearBirds else 0L
+                val baseYearPoints = if (profile.yearKey == yearKey) profile.yearPoints else 0L
+
+                val nextWeekBirds = maxOf(
+                    baseWeekBirds + addedBirds,
+                    if (totalBirds > 0 && baseWeekBirds == 0L && addedBirds == 0) totalBirds.toLong() else 0L
+                )
+                val nextWeekPoints = maxOf(
+                    baseWeekPoints + addedPoints,
+                    if (totalPoints > 0L && baseWeekPoints == 0L && addedPoints == 0L) totalPoints else 0L
+                )
+                val nextMonthBirds = maxOf(
+                    baseMonthBirds + addedBirds,
+                    if (totalBirds > 0 && baseMonthBirds == 0L && addedBirds == 0) totalBirds.toLong() else 0L
+                )
+                val nextMonthPoints = maxOf(
+                    baseMonthPoints + addedPoints,
+                    if (totalPoints > 0L && baseMonthPoints == 0L && addedPoints == 0L) totalPoints else 0L
+                )
+                val nextYearBirds = maxOf(
+                    baseYearBirds + addedBirds,
+                    if (totalBirds > 0 && baseYearBirds == 0L && addedBirds == 0) totalBirds.toLong() else 0L
+                )
+                val nextYearPoints = maxOf(
+                    baseYearPoints + addedPoints,
+                    if (totalPoints > 0L && baseYearPoints == 0L && addedPoints == 0L) totalPoints else 0L
+                )
+
+                profile.copy(
+                    totalBirds = totalBirds.toLong(),
+                    totalSpecies = totalSpecies.toLong(),
+                    totalPoints = totalPoints,
+                    rarity1Species = r1Species.toLong(),
+                    rarity2Species = r2Species.toLong(),
+                    rarity3Species = r3Species.toLong(),
+                    rarity4Species = r4Species.toLong(),
+                    rarity5Species = r5Species.toLong(),
+                    rarity1Birds = r1Birds.toLong(),
+                    rarity2Birds = r2Birds.toLong(),
+                    rarity3Birds = r3Birds.toLong(),
+                    rarity4Birds = r4Birds.toLong(),
+                    rarity5Birds = r5Birds.toLong(),
+                    weekKey = weekKey,
+                    weekBirds = nextWeekBirds,
+                    weekPoints = nextWeekPoints,
+                    monthKey = monthKey,
+                    monthBirds = nextMonthBirds,
+                    monthPoints = nextMonthPoints,
+                    yearKey = yearKey,
+                    yearBirds = nextYearBirds,
+                    yearPoints = nextYearPoints
+                )
+            }
         }
     }
 
@@ -386,9 +516,34 @@ class LocalAccountStore private constructor(context: Context) {
                 loadedFriends[ownerUid] = list
             }
 
+            val progressObj = root.optJSONObject("progressByUser") ?: JSONObject()
+            val loadedProgress = mutableMapOf<String, Map<String, SpeciesProgressRecord>>()
+            val pUsers = progressObj.keys()
+            while (pUsers.hasNext()) {
+                val uid = pUsers.next()
+                val arr = progressObj.optJSONArray(uid) ?: JSONArray()
+                val map = mutableMapOf<String, SpeciesProgressRecord>()
+                for (i in 0 until arr.length()) {
+                    val item = arr.getJSONObject(i)
+                    val sid = item.optString("speciesId")
+                    if (sid.isNotBlank()) {
+                        map[sid] = SpeciesProgressRecord(
+                            speciesId = sid,
+                            rarity = item.optInt("rarity", 1),
+                            count = item.optInt("count", 0),
+                            discovered = item.optBoolean("discovered", false),
+                            firstDiscoveredAt = item.optLong("firstDiscoveredAt", 0L),
+                            updatedAt = item.optLong("updatedAt", 0L)
+                        )
+                    }
+                }
+                loadedProgress[uid] = map
+            }
+
             _accounts.value = loadedAccounts
             _publicProfiles.value = loadedProfiles
             _friendsByOwner.value = loadedFriends
+            _progressByUser.value = loadedProgress
             _activeUserId.value = active?.takeIf { uid -> loadedAccounts.any { it.userId == uid } }
         } catch (_: Exception) {
         }
@@ -461,11 +616,32 @@ class LocalAccountStore private constructor(context: Context) {
             }
         }
 
+        val progressObj = JSONObject().apply {
+            _progressByUser.value.forEach { (uid, map) ->
+                val arr = JSONArray().apply {
+                    map.values.forEach { rec ->
+                        put(
+                            JSONObject().apply {
+                                put("speciesId", rec.speciesId)
+                                put("rarity", rec.rarity)
+                                put("count", rec.count)
+                                put("discovered", rec.discovered)
+                                put("firstDiscoveredAt", rec.firstDiscoveredAt)
+                                put("updatedAt", rec.updatedAt)
+                            }
+                        )
+                    }
+                }
+                put(uid, arr)
+            }
+        }
+
         val root = JSONObject().apply {
             put("activeUserId", _activeUserId.value ?: "")
             put("accounts", accArr)
             put("publicProfiles", profArr)
             put("friendsByOwner", friendsObj)
+            put("progressByUser", progressObj)
         }
 
         prefs.edit().putString(KEY_STATE_JSON, root.toString()).apply()

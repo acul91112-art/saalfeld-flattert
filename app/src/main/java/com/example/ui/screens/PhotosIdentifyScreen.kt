@@ -49,6 +49,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -60,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +74,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -306,13 +309,16 @@ fun PhotosIdentifyScreen(
 
         is PhotoStage.ManualPicker -> {
             BackHandler { onCancel() }
-            var query by remember { mutableStateOf("") }
-            val filtered = remember(query, allBirds) {
-                val q = query.trim().lowercase()
+            var queryField by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+                mutableStateOf(TextFieldValue(""))
+            }
+            val filtered = remember(queryField.text, allBirds) {
+                val q = queryField.text.trim().lowercase()
                 if (q.isEmpty()) allBirds
                 else allBirds.filter {
                     it.species.germanName.lowercase().contains(q) ||
-                        it.species.scientificName.lowercase().contains(q)
+                        it.species.scientificName.lowercase().contains(q) ||
+                        it.species.family.lowercase().contains(q)
                 }
             }
 
@@ -358,10 +364,17 @@ fun PhotosIdentifyScreen(
                     }
 
                     OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
+                        value = queryField,
+                        onValueChange = { queryField = it },
                         placeholder = { Text("Vogelart im Register suchen...") },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = EmeraldPrimary) },
+                        trailingIcon = {
+                            if (queryField.text.isNotEmpty()) {
+                                IconButton(onClick = { queryField = TextFieldValue("") }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Suche leeren", tint = TextSage)
+                                }
+                            }
+                        },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -377,11 +390,26 @@ fun PhotosIdentifyScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(filtered, key = { it.species.id }) { item ->
+                    if (filtered.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Keine passende Vogelart gefunden.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSage,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(filtered, key = { it.species.id }) { item ->
                             Surface(
                                 color = ForestSurface,
                                 shape = RoundedCornerShape(14.dp),
@@ -416,6 +444,7 @@ fun PhotosIdentifyScreen(
                                     RarityBadge(rarity = item.species.rarity, compact = true)
                                 }
                             }
+                        }
                         }
                     }
                 }

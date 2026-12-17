@@ -1,7 +1,7 @@
 package com.example.data.remote
 
 import android.util.Log
-import com.example.data.local.BirdDao
+import com.example.data.local.BirdCatalogStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -12,7 +12,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 
-class BirdImageResolver(private val birdDao: BirdDao) {
+class BirdImageResolver(private val catalogStore: BirdCatalogStore) {
     private val memoryCache = ConcurrentHashMap<String, String>()
     private val failedIds = ConcurrentHashMap.newKeySet<String>()
     private val networkSemaphore = Semaphore(4)
@@ -23,6 +23,10 @@ class BirdImageResolver(private val birdDao: BirdDao) {
             return existingUrl
         }
         memoryCache[speciesId]?.let { return it }
+        catalogStore.getCachedImageUrl(speciesId)?.let { cached ->
+            memoryCache[speciesId] = cached
+            return cached
+        }
         if (failedIds.contains(speciesId)) return null
 
         return networkSemaphore.withPermit {
@@ -34,7 +38,7 @@ class BirdImageResolver(private val birdDao: BirdDao) {
             if (!resolved.isNullOrBlank()) {
                 memoryCache[speciesId] = resolved
                 try {
-                    birdDao.updateCachedImageUrl(speciesId, resolved)
+                    catalogStore.updateCachedImageUrl(speciesId, resolved)
                 } catch (e: Exception) {
                     Log.w(TAG, "Could not persist cached image URL for $speciesId", e)
                 }
@@ -67,7 +71,7 @@ class BirdImageResolver(private val birdDao: BirdDao) {
             } else {
                 null
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         } finally {
             connection?.disconnect()

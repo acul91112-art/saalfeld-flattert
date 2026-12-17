@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +61,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -104,6 +107,16 @@ fun BirdRegisterScreen(
 
     var selectedBird by remember { mutableStateOf<BirdWithProgress?>(null) }
     var showSourcesDialog by remember { mutableStateOf(false) }
+    var queryField by remember { mutableStateOf(TextFieldValue(searchQuery)) }
+
+    LaunchedEffect(searchQuery) {
+        if (queryField.text != searchQuery) {
+            queryField = TextFieldValue(
+                text = searchQuery,
+                selection = TextRange(searchQuery.length)
+            )
+        }
+    }
 
     ForestBackdrop {
         Column(
@@ -158,8 +171,13 @@ fun BirdRegisterScreen(
 
                 // Suchleiste
                 OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChange,
+                    value = queryField,
+                    onValueChange = { next ->
+                        queryField = next
+                        if (next.text != searchQuery) {
+                            onSearchQueryChange(next.text)
+                        }
+                    },
                     placeholder = { Text("Vogelart, lateinischen Namen oder Familie suchen...") },
                     leadingIcon = {
                         Icon(
@@ -169,8 +187,13 @@ fun BirdRegisterScreen(
                         )
                     },
                     trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { onSearchQueryChange("") }) {
+                        if (queryField.text.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    queryField = TextFieldValue("")
+                                    onSearchQueryChange("")
+                                }
+                            ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Suche leeren",

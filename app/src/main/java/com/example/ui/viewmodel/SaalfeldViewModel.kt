@@ -3,7 +3,6 @@ package com.example.ui.viewmodel
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.local.SaalfeldDatabase
 import com.example.data.model.BirdSpecies
 import com.example.data.model.BirdWithProgress
 import com.example.data.model.FriendLinkDoc
@@ -63,11 +62,13 @@ class SaalfeldViewModel(
             initialValue = null
         )
 
+    private val initialBirdsSnapshot: List<BirdWithProgress> = repository.getBirdsSnapshot(currentUserId)
+
     val allBirds: StateFlow<List<BirdWithProgress>> = repository.observeBirdsWithProgress(currentUserId)
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000L),
-            initialValue = emptyList()
+            started = SharingStarted.Eagerly,
+            initialValue = initialBirdsSnapshot
         )
 
     val personalStats: StateFlow<PersonalStats> = repository.observePersonalStats(
@@ -134,8 +135,8 @@ class SaalfeldViewModel(
         }
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = emptyList()
+        started = SharingStarted.Eagerly,
+        initialValue = initialBirdsSnapshot
     )
 
     private val _isBusy = MutableStateFlow(false)
@@ -149,7 +150,7 @@ class SaalfeldViewModel(
 
     init {
         viewModelScope.launch {
-            SaalfeldDatabase.ensureCatalogSeeded(appCtx)
+            repository.migrateLegacyRoomProgressIfAny(currentUserId)
             repository.refreshLocalProfileStats(currentUserId)
         }
     }
