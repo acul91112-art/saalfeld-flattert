@@ -23,16 +23,17 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.BarChart
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Pets
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
@@ -149,6 +150,7 @@ fun HomeScreen(
                     border = BorderStroke(1.dp, ForestOutline),
                     modifier = Modifier
                         .weight(1f, fill = false)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(50))
                         .clickable { showAccountDialog = true }
                 ) {
@@ -368,7 +370,7 @@ fun HomeScreen(
                 )
             }
 
-            // Offline-Sync-Hinweis
+            // Lokale Datensicherung
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = if (stats.pendingSyncCount > 0) CrownGoldContainer else ForestSurface,
@@ -378,29 +380,31 @@ fun HomeScreen(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable { onSyncNow() }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Icon(
-                            imageVector = if (stats.pendingSyncCount > 0) Icons.Rounded.CloudSync else Icons.Rounded.CloudDone,
+                            imageVector = if (stats.pendingSyncCount > 0) Icons.Rounded.Sync else Icons.Rounded.CheckCircle,
                             contentDescription = null,
                             tint = if (stats.pendingSyncCount > 0) CrownGold else EmeraldPrimary,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
                             text = if (stats.pendingSyncCount > 0) {
-                                "${stats.pendingSyncCount} Beobachtung(en) bereit"
+                                "${stats.pendingSyncCount} Beobachtung(en) werden geprüft"
                             } else {
-                                "Offline-bereit · Alle Daten gesichert"
+                                "Lokal gesichert · Offline bereit"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextWhite
@@ -580,7 +584,9 @@ fun HomeScreen(
                             containerColor = EmeraldDarkContainer,
                             contentColor = TextWhite
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
                     ) {
                         Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
@@ -592,7 +598,9 @@ fun HomeScreen(
                             onSignOut()
                         },
                         border = BorderStroke(1.dp, ErrorCoral.copy(alpha = 0.6f)),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
                     ) {
                         Icon(
                             Icons.AutoMirrored.Rounded.Logout,

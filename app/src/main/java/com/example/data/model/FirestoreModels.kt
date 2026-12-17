@@ -34,6 +34,7 @@ data class PublicBirdProfile(
     val totalBirds: Long = 0L,
     val totalSpecies: Long = 0L,
     val totalPoints: Long = 0L,
+    val totalXp: Long = 0L,
     val rarity1Species: Long = 0L,
     val rarity2Species: Long = 0L,
     val rarity3Species: Long = 0L,
@@ -88,6 +89,9 @@ data class PublicBirdProfile(
 
     fun activeYearBirds(currentYear: String = PeriodKeys.currentYearKey()): Int =
         if (yearKey == currentYear) yearBirds.toInt() else 0
+
+    val effectiveXp: Long
+        get() = if (totalXp > 0L) totalXp else totalPoints
 
     fun activeYearPoints(currentYear: String = PeriodKeys.currentYearKey()): Long =
         if (yearKey == currentYear) yearPoints else 0L

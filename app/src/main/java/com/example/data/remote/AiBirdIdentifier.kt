@@ -26,7 +26,8 @@ data class BirdIdentificationResult(
     val candidateNames: List<BirdSpecies>,
     val confidencePercent: Int,
     val reasoning: String,
-    val isBirdDetected: Boolean
+    val isBirdDetected: Boolean,
+    val rawSuggestedGermanName: String? = null
 )
 
 class AiBirdIdentifier {
@@ -149,7 +150,8 @@ class AiBirdIdentifier {
             candidateNames = candidates,
             confidencePercent = confidence,
             reasoning = reasoning,
-            isBirdDetected = isBird
+            isBirdDetected = isBird,
+            rawSuggestedGermanName = germanName.ifBlank { scientificName }.ifBlank { null }
         )
     }
 

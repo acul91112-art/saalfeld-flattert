@@ -29,6 +29,10 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -39,8 +43,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -84,10 +90,14 @@ fun BirdRegisterScreen(
     userPhotos: List<SavedBirdPhoto>,
     searchQuery: String,
     selectedRarity: Int?,
+    selectedFamily: String? = null,
+    availableFamilies: List<String> = emptyList(),
     discoveryFilter: DiscoveryFilter,
     onSearchQueryChange: (String) -> Unit,
     onToggleRarity: (Int?) -> Unit,
+    onSelectFamily: (String?) -> Unit = {},
     onDiscoveryFilterChange: (DiscoveryFilter) -> Unit,
+    onResetFilters: () -> Unit = {},
     onRequestImage: (BirdSpecies) -> Unit,
     onOpenSpeciesDetail: (BirdWithProgress) -> Unit,
     onRecordSighting: (BirdSpecies, Int) -> Unit,
@@ -99,6 +109,7 @@ fun BirdRegisterScreen(
     }
 
     var showSourcesDialog by remember { mutableStateOf(false) }
+    var showFamilyDialog by remember { mutableStateOf(false) }
     var queryField by remember { mutableStateOf(TextFieldValue(searchQuery)) }
     val photoCountsBySpecies = remember(userPhotos) {
         userPhotos.mapNotNull { it.speciesId }.groupingBy { it }.eachCount()
@@ -235,6 +246,40 @@ fun BirdRegisterScreen(
                     )
                 }
 
+                if (availableFamilies.isNotEmpty()) {
+                    FilterChip(
+                        selected = selectedFamily != null,
+                        onClick = { showFamilyDialog = true },
+                        label = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(selectedFamily ?: "Familie")
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowDropDown,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.FilterList,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EmeraldDarkContainer,
+                            selectedLabelColor = MintOnContainer,
+                            containerColor = ForestSurface,
+                            labelColor = TextSage
+                        ),
+                        modifier = Modifier.testTag("register_family_filter")
+                    )
+                }
+
                 (1..5).forEach { rarity ->
                     val selected = selectedRarity == rarity
                     val color = rarityColor(rarity)
@@ -261,11 +306,28 @@ fun BirdRegisterScreen(
                         .padding(32.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "Keine Thüringer Vogelart für diesen Filter gefunden.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = TextSage
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Keine Thüringer Vogelart für diesen Filter gefunden.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = TextSage
+                        )
+                        if (searchQuery.isNotBlank() || selectedRarity != null || selectedFamily != null || discoveryFilter != DiscoveryFilter.ALL) {
+                            OutlinedButton(
+                                onClick = {
+                                    queryField = TextFieldValue("")
+                                    onResetFilters()
+                                },
+                                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.65f)),
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text("Filter zurücksetzen", color = EmeraldPrimary)
+                            }
+                        }
+                    }
                 }
             } else {
                 LazyColumn(
@@ -300,7 +362,7 @@ fun BirdRegisterScreen(
                         color = TextWhite
                     )
                     Text(
-                        text = "Vogelfotos: Echte Naturaufnahmen werden über die offene Wikipedia / Wikimedia Commons REST-API anhand der wissenschaftlichen Artnamen geladen und lokal zwischengespeichert.",
+                        text = "Vogelfotos: Echte Naturaufnahmen aller 340 Arten stammen aus Wikipedia / Wikimedia Commons und sind für schnellen Offline-Zugriff direkt in der App hinterlegt.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSage
                     )
@@ -309,6 +371,104 @@ fun BirdRegisterScreen(
             confirmButton = {
                 TextButton(onClick = { showSourcesDialog = false }) {
                     Text("Verstanden", color = EmeraldPrimary)
+                }
+            }
+        )
+    }
+
+    if (showFamilyDialog) {
+        var familySearch by remember { mutableStateOf("") }
+        val filteredFamilies = remember(availableFamilies, familySearch) {
+            val q = familySearch.trim().lowercase()
+            if (q.isEmpty()) availableFamilies
+            else availableFamilies.filter { it.lowercase().contains(q) }
+        }
+        AlertDialog(
+            onDismissRequest = { showFamilyDialog = false },
+            containerColor = ForestSurface,
+            title = { Text("Vogelfamilie filtern", color = TextWhite) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = familySearch,
+                        onValueChange = { familySearch = it },
+                        placeholder = { Text("Familie suchen...") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = EmeraldPrimary,
+                            unfocusedBorderColor = ForestOutline,
+                            focusedTextColor = TextWhite,
+                            unfocusedTextColor = TextWhite
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        item {
+                            val allSelected = selectedFamily == null
+                            Surface(
+                                color = if (allSelected) EmeraldDarkContainer else ForestElevated,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, if (allSelected) EmeraldPrimary else ForestOutline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onSelectFamily(null)
+                                        showFamilyDialog = false
+                                    }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(
+                                        text = "Alle Familien (${availableFamilies.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (allSelected) MintOnContainer else TextWhite
+                                    )
+                                }
+                            }
+                        }
+                        items(filteredFamilies, key = { it }) { fam ->
+                            val isSelected = selectedFamily == fam
+                            Surface(
+                                color = if (isSelected) EmeraldDarkContainer else ForestElevated,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, if (isSelected) EmeraldPrimary else ForestOutline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onSelectFamily(fam)
+                                        showFamilyDialog = false
+                                    }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(
+                                        text = fam,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (isSelected) MintOnContainer else TextWhite
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showFamilyDialog = false }) {
+                    Text("Schließen", color = EmeraldPrimary)
                 }
             }
         )

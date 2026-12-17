@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -100,8 +102,10 @@ import com.example.data.model.SightingSource
 import com.example.ui.components.RarityBadge
 import com.example.ui.components.SightingCountStepper
 import com.example.ui.theme.CrownGold
+import com.example.ui.theme.CrownGoldContainer
 import com.example.ui.theme.EmeraldDarkContainer
 import com.example.ui.theme.EmeraldPrimary
+import com.example.ui.theme.ErrorContainerDark
 import com.example.ui.theme.ErrorCoral
 import com.example.ui.theme.ForestDeep
 import com.example.ui.theme.ForestElevated
@@ -139,6 +143,7 @@ fun PhotosIdentifyScreen(
 ) {
     val context = LocalContext.current
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
     var permissionMessage by remember { mutableStateOf<String?>(null) }
     var mode by rememberSaveable { mutableStateOf(PhotoTabMode.IDENTIFY) }
     var selectedAlbumPhoto by remember { mutableStateOf<SavedBirdPhoto?>(null) }
@@ -150,8 +155,14 @@ fun PhotosIdentifyScreen(
         contract = ActivityResultContracts.TakePicture(),
         onResult = { success ->
             val uri = pendingCameraUri
+            val tempFile = pendingCameraFile
+            pendingCameraUri = null
+            pendingCameraFile = null
             if (success && uri != null) {
-                loadOrientedBitmap(context, uri)?.let { bmp ->
+                val bmp = loadOrientedBitmap(context, uri)
+                tempFile?.delete()
+                if (bmp != null) {
+                    permissionMessage = null
                     if (pickingDirectlyForAlbum) {
                         pickingDirectlyForAlbum = false
                         onSavePhotoDirectly(bmp, null)
@@ -159,14 +170,21 @@ fun PhotosIdentifyScreen(
                     } else {
                         onPhotoReady(bmp)
                     }
+                } else {
+                    pickingDirectlyForAlbum = false
+                    permissionMessage = "Das aufgenommene Foto konnte nicht geladen werden. Bitte versuche es erneut."
                 }
+            } else {
+                tempFile?.delete()
+                pickingDirectlyForAlbum = false
             }
         }
     )
 
     val launchCamera: () -> Unit = {
-        val uri = createTempPhotoUri(context)
+        val (uri, file) = createTempPhotoUriAndFile(context)
         pendingCameraUri = uri
+        pendingCameraFile = file
         takePictureLauncher.launch(uri)
     }
 
@@ -183,12 +201,27 @@ fun PhotosIdentifyScreen(
         }
     )
 
+    val requestCameraWithPermission: (Boolean) -> Unit = { directlyToAlbum ->
+        pickingDirectlyForAlbum = directlyToAlbum
+        val hasPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPerm) {
+            permissionMessage = null
+            launchCamera()
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
     val galleryPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
         onResult = { uri ->
             if (uri != null) {
-                permissionMessage = null
-                loadOrientedBitmap(context, uri)?.let { bmp ->
+                val bmp = loadOrientedBitmap(context, uri)
+                if (bmp != null) {
+                    permissionMessage = null
                     if (pickingDirectlyForAlbum) {
                         pickingDirectlyForAlbum = false
                         onSavePhotoDirectly(bmp, null)
@@ -196,6 +229,9 @@ fun PhotosIdentifyScreen(
                     } else {
                         onPhotoReady(bmp)
                     }
+                } else {
+                    pickingDirectlyForAlbum = false
+                    permissionMessage = "Das ausgewählte Foto konnte nicht geöffnet werden. Bitte wähle ein anderes Bild."
                 }
             } else {
                 pickingDirectlyForAlbum = false
@@ -289,19 +325,7 @@ fun PhotosIdentifyScreen(
                                     )
 
                                     Surface(
-                                        onClick = {
-                                            pickingDirectlyForAlbum = false
-                                            val hasPerm = ContextCompat.checkSelfPermission(
-                                                context,
-                                                Manifest.permission.CAMERA
-                                            ) == PackageManager.PERMISSION_GRANTED
-                                            if (hasPerm) {
-                                                permissionMessage = null
-                                                launchCamera()
-                                            } else {
-                                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                            }
-                                        },
+                                        onClick = { requestCameraWithPermission(false) },
                                         shape = CircleShape,
                                         color = Color.White,
                                         shadowElevation = 12.dp,
@@ -384,9 +408,29 @@ fun PhotosIdentifyScreen(
                                         .height(48.dp)
                                 ) {
                                     Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Foto speichern", fontWeight = FontWeight.Bold)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Aus Galerie", fontWeight = FontWeight.Bold)
                                 }
+                                OutlinedButton(
+                                    onClick = { requestCameraWithPermission(true) },
+                                    border = BorderStroke(1.5.dp, EmeraldPrimary.copy(alpha = 0.7f)),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                ) {
+                                    Icon(Icons.Rounded.PhotoCamera, contentDescription = null, tint = EmeraldPrimary)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Kamera", color = EmeraldPrimary, fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            if (permissionMessage != null) {
+                                Text(
+                                    text = permissionMessage ?: "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CrownGold
+                                )
                             }
 
                             if (savedPhotos.isEmpty()) {
@@ -412,7 +456,7 @@ fun PhotosIdentifyScreen(
                                 ) {
                                     items(savedPhotos, key = { it.id }) { photo ->
                                         val bmp = remember(photo.filePath) {
-                                            PhotoStorageManager.loadPhotoBitmap(photo.filePath)
+                                            PhotoStorageManager.loadThumbnailBitmap(photo.filePath)
                                         }
                                         val species = photo.speciesId?.let { birdsById[it]?.species }
                                         Card(
@@ -597,7 +641,34 @@ fun PhotosIdentifyScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    if (stage.suggestedSpecies.isNotEmpty()) {
+                        Text(
+                            text = "KI-Vorschläge zum schnellen Antippen:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CrownGold
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            stage.suggestedSpecies.take(2).forEach { suggested ->
+                                val prev = birdsById[suggested.id]?.count ?: 0
+                                OutlinedButton(
+                                    onClick = { onSelectSpeciesManually(suggested, prev) },
+                                    border = BorderStroke(1.dp, CrownGold.copy(alpha = 0.65f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                ) {
+                                    Text(suggested.germanName, maxLines = 1, overflow = TextOverflow.Ellipsis, color = CrownGold)
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
 
                     if (filtered.isEmpty()) {
                         Box(
@@ -625,6 +696,7 @@ fun PhotosIdentifyScreen(
                                     border = BorderStroke(1.dp, ForestOutline),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
                                         .clip(RoundedCornerShape(14.dp))
                                         .clickable {
                                             onSelectSpeciesManually(item.species, item.count)
@@ -705,8 +777,10 @@ fun PhotosIdentifyScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             if (stage.aiConfidence != null) {
+                                val uncertain = stage.isUncertainAiMatch
                                 Surface(
-                                    color = EmeraldDarkContainer,
+                                    color = if (uncertain) CrownGoldContainer else EmeraldDarkContainer,
+                                    border = if (uncertain) BorderStroke(1.dp, CrownGold.copy(alpha = 0.7f)) else null,
                                     shape = RoundedCornerShape(50)
                                 ) {
                                     Row(
@@ -715,15 +789,19 @@ fun PhotosIdentifyScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            imageVector = if (uncertain) Icons.Rounded.WarningAmber else Icons.Rounded.AutoAwesome,
                                             contentDescription = null,
-                                            tint = EmeraldPrimary,
+                                            tint = if (uncertain) CrownGold else EmeraldPrimary,
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Text(
-                                            text = "KI-Treffer (${stage.aiConfidence}%)",
+                                            text = if (uncertain) {
+                                                "Unsichere Erkennung (${stage.aiConfidence}%) – Bitte prüfen"
+                                            } else {
+                                                "KI-Treffer (${stage.aiConfidence}%)"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = EmeraldPrimary
+                                            color = if (uncertain) CrownGold else EmeraldPrimary
                                         )
                                     }
                                 }
@@ -805,12 +883,29 @@ fun PhotosIdentifyScreen(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
+                    if (!stage.saveError.isNullOrBlank()) {
+                        Surface(
+                            color = ErrorContainerDark,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, ErrorCoral.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = stage.saveError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextWhite,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         OutlinedButton(
                             onClick = onCancel,
+                            enabled = !stage.isSaving,
                             shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(1.5.dp, ForestOutline),
                             modifier = Modifier
@@ -827,7 +922,7 @@ fun PhotosIdentifyScreen(
                             onClick = {
                                 onConfirmOkay(stage.species, parsedCount, stage.source, stage.bitmap)
                             },
-                            enabled = (countText.toIntOrNull() ?: 0) > 0,
+                            enabled = !stage.isSaving && (countText.toIntOrNull() ?: 0) > 0,
                             shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = EmeraldPrimary,
@@ -838,9 +933,17 @@ fun PhotosIdentifyScreen(
                                 .height(54.dp)
                                 .testTag("confirm_sighting_button")
                         ) {
-                            Icon(Icons.Rounded.Check, contentDescription = null)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Okay", style = MaterialTheme.typography.labelLarge)
+                            if (stage.isSaving) {
+                                CircularProgressIndicator(
+                                    color = ForestDeep,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            } else {
+                                Icon(Icons.Rounded.Check, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Okay", style = MaterialTheme.typography.labelLarge)
+                            }
                         }
                     }
                 }
@@ -1020,12 +1123,14 @@ private fun AlbumPhotoDetailDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .clickable {
                                         showSpeciesPicker = false
                                         onAssignSpecies(item.species)
                                     }
-                                    .padding(vertical = 10.dp, horizontal = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .padding(vertical = 12.dp, horizontal = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(item.species.germanName, color = TextWhite, style = MaterialTheme.typography.bodyMedium)
                                 RarityBadge(rarity = item.species.rarity, compact = true)
@@ -1072,36 +1177,63 @@ private fun formatPhotoDate(millis: Long): String {
     return SimpleDateFormat("dd.MM.yyyy · HH:mm", Locale.GERMANY).format(Date(millis))
 }
 
-private fun createTempPhotoUri(context: Context): Uri {
+private fun createTempPhotoUriAndFile(context: Context): Pair<Uri, File> {
     val photoDir = File(context.cacheDir, "photos").apply { mkdirs() }
     val photoFile = File(photoDir, "bird_${System.currentTimeMillis()}.jpg")
-    return FileProvider.getUriForFile(
+    val uri = FileProvider.getUriForFile(
         context,
         "${context.packageName}.fileprovider",
         photoFile
     )
+    return uri to photoFile
 }
 
-private fun loadOrientedBitmap(context: Context, uri: Uri): Bitmap? {
+private fun loadOrientedBitmap(context: Context, uri: Uri, maxDimension: Int = 1600): Bitmap? {
     return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        }
+        var sampleSize = 1
+        val largest = maxOf(bounds.outWidth, bounds.outHeight)
+        while (largest > 0 && (largest / sampleSize) > maxDimension * 2) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
         val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream)
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
         } ?: return null
 
-        val rotation = context.contentResolver.openInputStream(uri)?.use { stream ->
+        val orientation = context.contentResolver.openInputStream(uri)?.use { stream ->
             val exif = ExifInterface(stream)
-            when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                else -> 0f
-            }
-        } ?: 0f
+            exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        } ?: ExifInterface.ORIENTATION_NORMAL
 
-        if (rotation == 0f) raw
-        else {
-            val matrix = Matrix().apply { postRotate(rotation) }
-            Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+        val matrix = Matrix()
+        var needsTransform = true
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> needsTransform = false
+        }
+
+        if (!needsTransform) {
+            raw
+        } else {
+            val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+            if (rotated !== raw) raw.recycle()
+            rotated
         }
     } catch (_: Exception) {
         null

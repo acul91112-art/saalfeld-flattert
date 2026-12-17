@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -42,6 +43,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -91,6 +93,11 @@ fun BirdDetailScreen(
     item: BirdWithProgress,
     speciesSightings: List<SightingEntry>,
     speciesPhotos: List<SavedBirdPhoto>,
+    speciesPositionText: String? = null,
+    hasPreviousSpecies: Boolean = false,
+    hasNextSpecies: Boolean = false,
+    onPreviousSpecies: (() -> Unit)? = null,
+    onNextSpecies: (() -> Unit)? = null,
     onRequestImage: (BirdSpecies) -> Unit,
     onCreateSighting: (SightingDraftResult) -> Unit,
     onUpdateSighting: (String, SightingDraftResult) -> Unit,
@@ -438,6 +445,57 @@ fun BirdDetailScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = TextMuted
                     )
+
+                    if (onPreviousSpecies != null && onNextSpecies != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = onPreviousSpecies,
+                                enabled = hasPreviousSpecies,
+                                border = BorderStroke(1.dp, if (hasPreviousSpecies) EmeraldPrimary.copy(alpha = 0.6f) else ForestOutline),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = null,
+                                    tint = if (hasPreviousSpecies) EmeraldPrimary else TextMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Vorherige", color = if (hasPreviousSpecies) TextWhite else TextMuted)
+                            }
+                            if (speciesPositionText != null) {
+                                Text(
+                                    text = speciesPositionText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSage
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onNextSpecies,
+                                enabled = hasNextSpecies,
+                                border = BorderStroke(1.dp, if (hasNextSpecies) EmeraldPrimary.copy(alpha = 0.6f) else ForestOutline),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
+                                Text("Nächste", color = if (hasNextSpecies) TextWhite else TextMuted)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = null,
+                                    tint = if (hasNextSpecies) EmeraldPrimary else TextMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(16.dp))
                 }
             }

@@ -247,25 +247,40 @@ fun BirdPhotoCardImage(
             .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center
     ) {
-        if (!species.imageUrl.isNullOrBlank()) {
-            SubcomposeAsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(species.imageUrl)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = "Foto von ${species.germanName}",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-                loading = {
-                    BirdPlaceholderVisual(species = species, accent = accent)
-                },
-                error = {
+        SubcomposeAsyncImage(
+            model = ImageRequest.Builder(context)
+                .data(species.localPhotoAssetUri)
+                .crossfade(true)
+                .build(),
+            contentDescription = "Foto von ${species.germanName}",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+            loading = {
+                BirdPlaceholderVisual(species = species, accent = accent)
+            },
+            error = {
+                if (!species.imageUrl.isNullOrBlank()) {
+                    SubcomposeAsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(species.imageUrl)
+                            .addHeader("User-Agent", "SaalfeldFlattertApp/3.0 (Android Bird Guide)")
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = "Foto von ${species.germanName}",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                        loading = {
+                            BirdPlaceholderVisual(species = species, accent = accent)
+                        },
+                        error = {
+                            BirdPlaceholderVisual(species = species, accent = accent)
+                        }
+                    )
+                } else {
                     BirdPlaceholderVisual(species = species, accent = accent)
                 }
-            )
-        } else {
-            BirdPlaceholderVisual(species = species, accent = accent)
-        }
+            }
+        )
     }
 }
 

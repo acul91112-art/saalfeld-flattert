@@ -139,6 +139,12 @@ class ExampleUnitTest {
         assertFalse(TimeWindows.isToday(twoDaysEarlierSameWeek, fixedNow))
         assertFalse(TimeWindows.isThisWeek(threeWeeksEarlier, fixedNow))
         assertFalse(TimeWindows.isThisMonth(threeWeeksEarlier, fixedNow))
+        assertTrue(TimeWindows.isThisYear(threeWeeksEarlier, fixedNow))
+
+        val previousYear = Calendar.getInstance(Locale.GERMANY).apply {
+            set(2025, Calendar.DECEMBER, 31, 23, 59, 0)
+        }.timeInMillis
+        assertFalse(TimeWindows.isThisYear(previousYear, fixedNow))
 
         val label = ThuringiaGeo.nearestLandmarkLabel(50.6486, 11.3638)
         assertTrue(label.contains("Saalfeld"))
@@ -147,5 +153,59 @@ class ExampleUnitTest {
         val (lat, lon) = MapProjection.normalizedToLatLon(nx, ny)
         assertEquals(50.6486, lat, 0.01)
         assertEquals(11.3638, lon, 0.01)
+    }
+
+    @Test
+    fun publicProfileEffectiveXpAndPeriodKeysBehaveConsistently() {
+        val currentWeek = com.example.data.model.PeriodKeys.currentWeekKey()
+        val currentMonth = com.example.data.model.PeriodKeys.currentMonthKey()
+        val currentYear = com.example.data.model.PeriodKeys.currentYearKey()
+
+        val withXp = com.example.data.model.PublicBirdProfile(
+            userId = "u1",
+            username = "Beobachter",
+            totalPoints = 400L,
+            totalXp = 625L,
+            weekKey = currentWeek,
+            weekBirds = 7L,
+            weekPoints = 180L,
+            monthKey = currentMonth,
+            monthBirds = 14L,
+            monthPoints = 320L,
+            yearKey = currentYear,
+            yearBirds = 22L,
+            yearPoints = 400L
+        )
+        assertEquals(625L, withXp.effectiveXp)
+        assertEquals(7, withXp.activeWeekBirds(currentWeek))
+        assertEquals(14, withXp.activeMonthBirds(currentMonth))
+        assertEquals(22, withXp.activeYearBirds(currentYear))
+        assertEquals(0, withXp.activeWeekBirds("2020-W01"))
+        assertEquals(0, withXp.activeMonthBirds("2020-01"))
+        assertEquals(0, withXp.activeYearBirds("2020"))
+
+        val legacyWithoutXp = withXp.copy(totalXp = 0L)
+        assertEquals(400L, legacyWithoutXp.effectiveXp)
+    }
+
+    @Test
+    fun rarityScoringScalesStrictlyAcrossAllFiveTiers() {
+        val speciesByTier = (1..5).map { rarity ->
+            BirdSpecies(
+                id = "sp_$rarity",
+                germanName = "Vogel $rarity",
+                scientificName = "Avis $rarity",
+                family = "Finken",
+                rarity = rarity,
+                habitat = "Thüringer Wald"
+            )
+        }
+        for (i in 0 until speciesByTier.lastIndex) {
+            assertTrue(speciesByTier[i + 1].pointsPerBird > speciesByTier[i].pointsPerBird)
+            assertTrue(speciesByTier[i + 1].firstDiscoveryBonus > speciesByTier[i].firstDiscoveryBonus)
+        }
+        val details = BirdKnowledgeBase.detailsFor(speciesByTier.first())
+        assertTrue(details.description.contains("Finken"))
+        assertTrue(details.facts.size >= 3)
     }
 }

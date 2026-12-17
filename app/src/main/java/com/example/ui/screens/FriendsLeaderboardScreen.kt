@@ -249,47 +249,49 @@ fun FriendsLeaderboardScreen(
             // Gemeinsame Herausforderungen
             if (sharedChallenges.isNotEmpty()) {
                 item {
-                    sharedChallenges.forEach { ch ->
-                        Card(
-                            shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = ForestSurface),
-                            border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.45f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        sharedChallenges.forEach { ch ->
+                            Card(
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = ForestSurface),
+                                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Rounded.Flag, contentDescription = null, tint = EmeraldPrimary)
-                                        Text(ch.title, style = MaterialTheme.typography.titleSmall, color = TextWhite)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Flag, contentDescription = null, tint = EmeraldPrimary)
+                                            Text(ch.title, style = MaterialTheme.typography.titleSmall, color = TextWhite)
+                                        }
+                                        Text("+${ch.rewardXp} XP", style = MaterialTheme.typography.labelMedium, color = CrownGold)
                                     }
-                                    Text("+${ch.rewardXp} XP", style = MaterialTheme.typography.labelMedium, color = CrownGold)
+                                    Text(ch.description, style = MaterialTheme.typography.bodySmall, color = TextSage)
+                                    LinearProgressIndicator(
+                                        progress = { ch.fraction },
+                                        color = EmeraldPrimary,
+                                        trackColor = ForestElevated,
+                                        strokeCap = StrokeCap.Round,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(8.dp)
+                                            .clip(RoundedCornerShape(50))
+                                    )
+                                    Text(
+                                        text = "${ch.currentValue} / ${ch.targetValue} gemeinsame Sichtungen",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = EmeraldPrimary
+                                    )
                                 }
-                                Text(ch.description, style = MaterialTheme.typography.bodySmall, color = TextSage)
-                                LinearProgressIndicator(
-                                    progress = { ch.fraction },
-                                    color = EmeraldPrimary,
-                                    trackColor = ForestElevated,
-                                    strokeCap = StrokeCap.Round,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(8.dp)
-                                        .clip(RoundedCornerShape(50))
-                                )
-                                Text(
-                                    text = "${ch.currentValue} / ${ch.targetValue} gemeinsame Sichtungen",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = EmeraldPrimary
-                                )
                             }
                         }
                     }
@@ -395,7 +397,7 @@ fun FriendsLeaderboardScreen(
                         searchResults.forEach { candidate ->
                             val isFriend = friendUids.contains(candidate.userId)
                             val isPending = outgoingTargetUids.contains(candidate.userId)
-                            val candLevel = LevelSystem.computeProgress(candidate.totalPoints)
+                            val candLevel = LevelSystem.computeProgress(candidate.effectiveXp)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -805,7 +807,7 @@ private fun LeaderboardTableRow(
         3 -> Color(0xFFD97706)
         else -> TextSage
     }
-    val levelInfo = remember(profile.totalPoints) { LevelSystem.computeProgress(profile.totalPoints) }
+    val levelInfo = remember(profile.effectiveXp) { LevelSystem.computeProgress(profile.effectiveXp) }
 
     Surface(
         color = if (isCurrentUser) EmeraldDarkContainer.copy(alpha = 0.55f) else ForestSurface,
@@ -909,7 +911,7 @@ private fun FriendProfileSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val levelInfo = remember(profile.totalPoints) { LevelSystem.computeProgress(profile.totalPoints) }
+    val levelInfo = remember(profile.effectiveXp) { LevelSystem.computeProgress(profile.effectiveXp) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,

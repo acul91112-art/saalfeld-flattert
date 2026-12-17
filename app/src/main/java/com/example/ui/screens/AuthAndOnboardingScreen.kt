@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -226,11 +227,12 @@ fun AuthScreen(
                                     color = ForestSurface,
                                     border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.55f)),
                                     modifier = Modifier
+                                        .heightIn(min = 48.dp)
                                         .clip(RoundedCornerShape(16.dp))
                                         .clickable { onQuickSelectAccount(acc.userId) }
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
@@ -300,11 +302,12 @@ fun AuthScreen(
                                 color = if (isSelected) EmeraldPrimary else ForestOutline
                             ),
                             modifier = Modifier
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable { selectedAvatarId = preset.id }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -629,16 +632,28 @@ fun ProfileSetupScreen(
 
 private fun encodeAvatarThumbnailBase64(context: Context, uri: Uri): String? {
     return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        }
+        var sampleSize = 1
+        val largest = maxOf(bounds.outWidth, bounds.outHeight)
+        while (largest > 0 && (largest / sampleSize) > 640) {
+            sampleSize *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
         val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream)
+            BitmapFactory.decodeStream(stream, null, opts)
         } ?: return null
         val size = 160
         val scale = size.toFloat() / maxOf(raw.width, raw.height).toFloat()
         val targetW = (raw.width * scale).toInt().coerceAtLeast(1)
         val targetH = (raw.height * scale).toInt().coerceAtLeast(1)
         val scaled = Bitmap.createScaledBitmap(raw, targetW, targetH, true)
+        if (scaled !== raw) raw.recycle()
         val out = ByteArrayOutputStream()
         scaled.compress(Bitmap.CompressFormat.JPEG, 76, out)
+        scaled.recycle()
         Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     } catch (_: Exception) {
         null

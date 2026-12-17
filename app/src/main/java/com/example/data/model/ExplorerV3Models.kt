@@ -352,6 +352,12 @@ object TimeWindows {
         return target.get(Calendar.YEAR) == now.get(Calendar.YEAR) &&
             target.get(Calendar.MONTH) == now.get(Calendar.MONTH)
     }
+
+    fun isThisYear(millis: Long, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val target = Calendar.getInstance(Locale.GERMANY).apply { timeInMillis = millis }
+        val now = Calendar.getInstance(Locale.GERMANY).apply { timeInMillis = nowMillis }
+        return target.get(Calendar.YEAR) == now.get(Calendar.YEAR)
+    }
 }
 
 object BirdKnowledgeBase {

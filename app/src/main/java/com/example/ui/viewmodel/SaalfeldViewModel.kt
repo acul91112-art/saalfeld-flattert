@@ -319,6 +319,17 @@ class SaalfeldViewModel(
     private val _selectedRarity = MutableStateFlow<Int?>(null)
     val selectedRarity: StateFlow<Int?> = _selectedRarity.asStateFlow()
 
+    private val _selectedFamily = MutableStateFlow<String?>(null)
+    val selectedFamily: StateFlow<String?> = _selectedFamily.asStateFlow()
+
+    val availableFamilies: StateFlow<List<String>> = allBirds
+        .map { list -> list.map { it.species.family }.distinct().sorted() }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = initialBirdsSnapshot.map { it.species.family }.distinct().sorted()
+        )
+
     private val _discoveryFilter = MutableStateFlow(DiscoveryFilter.ALL)
     val discoveryFilter: StateFlow<DiscoveryFilter> = _discoveryFilter.asStateFlow()
 
@@ -326,8 +337,9 @@ class SaalfeldViewModel(
         allBirds,
         _searchQuery,
         _selectedRarity,
+        _selectedFamily,
         _discoveryFilter
-    ) { birds, query, rarity, filter ->
+    ) { birds, query, rarity, family, filter ->
         val q = query.trim().lowercase()
         birds.filter { item ->
             val matchesQuery = q.isEmpty() ||
@@ -336,12 +348,13 @@ class SaalfeldViewModel(
                 item.species.family.lowercase().contains(q) ||
                 item.species.habitat.lowercase().contains(q)
             val matchesRarity = rarity == null || item.species.rarity == rarity
+            val matchesFamily = family == null || item.species.family == family
             val matchesDiscovery = when (filter) {
                 DiscoveryFilter.ALL -> true
                 DiscoveryFilter.DISCOVERED -> item.discovered
                 DiscoveryFilter.UNDISCOVERED -> !item.discovered
             }
-            matchesQuery && matchesRarity && matchesDiscovery
+            matchesQuery && matchesRarity && matchesFamily && matchesDiscovery
         }
     }.stateIn(
         scope = viewModelScope,
@@ -373,8 +386,19 @@ class SaalfeldViewModel(
         _selectedRarity.value = if (_selectedRarity.value == rarity) null else rarity
     }
 
+    fun setFamilyFilter(family: String?) {
+        _selectedFamily.value = family
+    }
+
     fun setDiscoveryFilter(filter: DiscoveryFilter) {
         _discoveryFilter.value = filter
+    }
+
+    fun resetRegisterFilters() {
+        _searchQuery.value = ""
+        _selectedRarity.value = null
+        _selectedFamily.value = null
+        _discoveryFilter.value = DiscoveryFilter.ALL
     }
 
     fun clearFeedback() {
@@ -431,6 +455,7 @@ class SaalfeldViewModel(
         locationLabel: String? = null,
         note: String = "",
         photoId: String? = null,
+        onError: (String) -> Unit = {},
         onComplete: (SightingResult) -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -454,7 +479,9 @@ class SaalfeldViewModel(
                     "${outcome.addedCount}× ${species.germanName} (+${outcome.xpEarned} XP)$discoveryNote"
                 onComplete(outcome)
             }.onFailure { err ->
-                _feedbackMessage.value = err.localizedMessage ?: "Beobachtung konnte nicht gespeichert werden."
+                val msg = err.localizedMessage ?: "Beobachtung konnte nicht gespeichert werden."
+                _feedbackMessage.value = msg
+                onError(msg)
             }
         }
     }
@@ -503,6 +530,7 @@ class SaalfeldViewModel(
         caption: String = "",
         sightingId: String? = null,
         showFeedback: Boolean = true,
+        onError: (String) -> Unit = {},
         onSaved: (SavedBirdPhoto) -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -520,7 +548,9 @@ class SaalfeldViewModel(
                 }
                 onSaved(photo)
             }.onFailure { err ->
-                _feedbackMessage.value = err.localizedMessage ?: "Foto konnte nicht gespeichert werden."
+                val msg = err.localizedMessage ?: "Foto konnte nicht gespeichert werden."
+                _feedbackMessage.value = msg
+                onError(msg)
             }
         }
     }

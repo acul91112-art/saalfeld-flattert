@@ -57,7 +57,10 @@ class BirdCatalogStore private constructor(context: Context) {
                     for (i in 0 until array.length()) {
                         val obj = array.getJSONObject(i)
                         val id = obj.getString("id")
+                        val bundledUrl = obj.optString("imageUrl", "").takeIf { it.isNotBlank() }
                         val cachedUrl = (cachedUrls[id] as? String)?.takeIf { it.isNotBlank() }
+                        val attribution = obj.optString("imageAttribution", "").takeIf { it.isNotBlank() }
+                            ?: "Wikipedia / Wikimedia Commons"
                         add(
                             BirdSpecies(
                                 id = id,
@@ -66,7 +69,8 @@ class BirdCatalogStore private constructor(context: Context) {
                                 family = obj.getString("family"),
                                 rarity = obj.getInt("rarity"),
                                 habitat = obj.getString("habitat"),
-                                imageUrl = cachedUrl
+                                imageUrl = bundledUrl ?: cachedUrl,
+                                imageAttribution = attribution
                             )
                         )
                     }

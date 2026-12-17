@@ -1,6 +1,9 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,13 +17,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.net.UnknownHostException
 
 sealed interface PhotoStage {
     data object Idle : PhotoStage
     data class Identifying(val bitmap: Bitmap) : PhotoStage
     data class ManualPicker(
         val bitmap: Bitmap,
-        val infoMessage: String?
+        val infoMessage: String?,
+        val suggestedSpecies: List<BirdSpecies> = emptyList()
     ) : PhotoStage
 
     data class Confirmation(
@@ -30,8 +35,17 @@ sealed interface PhotoStage {
         val aiConfidence: Int?,
         val aiReasoning: String?,
         val alternatives: List<BirdSpecies>,
-        val source: SightingSource
-    ) : PhotoStage
+        val source: SightingSource,
+        val isSaving: Boolean = false,
+        val saveError: String? = null
+    ) : PhotoStage {
+        val isUncertainAiMatch: Boolean
+            get() = aiConfidence != null && aiConfidence < UNCERTAIN_CONFIDENCE_THRESHOLD
+    }
+
+    companion object {
+        const val UNCERTAIN_CONFIDENCE_THRESHOLD = 70
+    }
 }
 
 class PhotoIdentifyViewModel(
@@ -41,7 +55,19 @@ class PhotoIdentifyViewModel(
     private val _stage = MutableStateFlow<PhotoStage>(PhotoStage.Idle)
     val stage: StateFlow<PhotoStage> = _stage.asStateFlow()
 
-    fun analyzePhoto(bitmap: Bitmap, birdsWithProgress: List<BirdWithProgress>) {
+    fun analyzePhoto(
+        bitmap: Bitmap,
+        birdsWithProgress: List<BirdWithProgress>,
+        context: Context? = null
+    ) {
+        if (context != null && !isNetworkAvailable(context)) {
+            _stage.value = PhotoStage.ManualPicker(
+                bitmap = bitmap,
+                infoMessage = "Keine Internetverbindung erkannt. Für die KI-Bestimmung wird Internet benötigt – wähle die Vogelart manuell aus dem Thüringer Register."
+            )
+            return
+        }
+
         val catalog = birdsWithProgress.map { it.species }
         val progressById = birdsWithProgress.associateBy { it.species.id }
         _stage.value = PhotoStage.Identifying(bitmap)
@@ -62,12 +88,23 @@ class PhotoIdentifyViewModel(
                         source = SightingSource.PHOTO_AI
                     )
                 } else {
-                    val hint = if (!result.isBirdDetected) {
-                        "Kein Vogel eindeutig erkannt. Bitte Art manuell aus dem Thüringer Register wählen."
-                    } else {
-                        "Unsichere Erkennung (${result.confidencePercent}%). Bitte wähle den Vogel direkt aus dem Register."
+                    val suggestions = buildList {
+                        if (matched != null) add(matched)
+                        addAll(result.candidateNames)
+                    }.distinctBy { it.id }.take(3)
+                    val hint = when {
+                        !result.isBirdDetected ->
+                            "Kein Vogel eindeutig erkannt. Bitte wähle die Art manuell aus dem Thüringer Register."
+                        matched == null && !result.rawSuggestedGermanName.isNullOrBlank() ->
+                            "KI-Vermutung „${result.rawSuggestedGermanName}“ konnte nicht eindeutig zugeordnet werden (${result.confidencePercent}%). Bitte wähle direkt im Register."
+                        else ->
+                            "Unsichere Erkennung (${result.confidencePercent}%). Bitte prüfe die Vorschläge oder wähle direkt aus dem Register."
                     }
-                    _stage.value = PhotoStage.ManualPicker(bitmap, hint)
+                    _stage.value = PhotoStage.ManualPicker(
+                        bitmap = bitmap,
+                        infoMessage = hint,
+                        suggestedSpecies = suggestions
+                    )
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI bird identification timed out", e)
@@ -79,9 +116,10 @@ class PhotoIdentifyViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "AI bird identification failed", e)
+                val msg = formatAiErrorMessage(e)
                 _stage.value = PhotoStage.ManualPicker(
                     bitmap,
-                    "KI-Bestimmung derzeit nicht erreichbar (${e.localizedMessage ?: "Offline"}). Bitte wähle die Art manuell."
+                    msg
                 )
             }
         }
@@ -95,9 +133,15 @@ class PhotoIdentifyViewModel(
             is PhotoStage.Identifying -> current.bitmap
             PhotoStage.Idle -> return
         }
+        val suggestions = if (current is PhotoStage.Confirmation) {
+            (listOf(current.species) + current.alternatives).distinctBy { it.id }
+        } else {
+            emptyList()
+        }
         _stage.value = PhotoStage.ManualPicker(
             bitmap = bitmap,
-            infoMessage = "Wähle die passende Vogelart aus dem Thüringer Register."
+            infoMessage = "Wähle die passende Vogelart aus dem Thüringer Register.",
+            suggestedSpecies = suggestions
         )
     }
 
@@ -127,8 +171,44 @@ class PhotoIdentifyViewModel(
         )
     }
 
+    fun setConfirmationSaving(saving: Boolean, errorMessage: String? = null) {
+        val current = _stage.value
+        if (current is PhotoStage.Confirmation) {
+            _stage.value = current.copy(
+                isSaving = saving,
+                saveError = errorMessage
+            )
+        }
+    }
+
     fun resetToCamera() {
         _stage.value = PhotoStage.Idle
+    }
+
+    private fun isNetworkAvailable(context: Context): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return true
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun formatAiErrorMessage(e: Exception): String {
+        val raw = e.message.orEmpty().lowercase()
+        return when {
+            e is UnknownHostException || "unable to resolve host" in raw || "network" in raw ->
+                "Keine Internetverbindung für die KI-Bestimmung. Bitte wähle die Art manuell."
+            "app check" in raw || "403" in raw ->
+                "KI-Bestimmung derzeit wegen Firebase App Check blockiert (Debug-Token nicht autorisiert oder Release-Schlüssel fehlt). Bitte wähle die Art manuell."
+            "429" in raw || "quota" in raw ->
+                "KI-Kontingent vorübergehend ausgeschöpft. Bitte wähle die Art manuell oder versuche es gleich erneut."
+            else ->
+                "KI-Bestimmung derzeit nicht erreichbar (${e.localizedMessage ?: "Unbekannter Fehler"}). Bitte wähle die Art manuell."
+        }
     }
 
     companion object {

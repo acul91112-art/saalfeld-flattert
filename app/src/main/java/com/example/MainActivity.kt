@@ -446,6 +446,8 @@ private fun AuthenticatedAppShell(
                 val filteredBirds by saalfeldViewModel.filteredBirds.collectAsStateWithLifecycle()
                 val searchQuery by saalfeldViewModel.searchQuery.collectAsStateWithLifecycle()
                 val selectedRarity by saalfeldViewModel.selectedRarity.collectAsStateWithLifecycle()
+                val selectedFamily by saalfeldViewModel.selectedFamily.collectAsStateWithLifecycle()
+                val availableFamilies by saalfeldViewModel.availableFamilies.collectAsStateWithLifecycle()
                 val discoveryFilter by saalfeldViewModel.discoveryFilter.collectAsStateWithLifecycle()
                 val userSightings by saalfeldViewModel.userSightings.collectAsStateWithLifecycle()
                 val userPhotos by saalfeldViewModel.userPhotos.collectAsStateWithLifecycle()
@@ -488,11 +490,36 @@ private fun AuthenticatedAppShell(
                     val speciesPhotos = remember(userPhotos, detailBird.species.id) {
                         userPhotos.filter { it.speciesId == detailBird.species.id }
                     }
+                    val navigationList = remember(filteredBirds, allBirds, detailBird.species.id) {
+                        if (filteredBirds.any { it.species.id == detailBird.species.id }) filteredBirds else allBirds
+                    }
+                    val currentDetailIndex = remember(navigationList, detailBird.species.id) {
+                        navigationList.indexOfFirst { it.species.id == detailBird.species.id }
+                    }
+                    val hasPrev = currentDetailIndex > 0
+                    val hasNext = currentDetailIndex >= 0 && currentDetailIndex < navigationList.lastIndex
+                    val posText = if (currentDetailIndex >= 0 && navigationList.isNotEmpty()) {
+                        "${currentDetailIndex + 1} / ${navigationList.size}"
+                    } else null
+
                     Box(modifier = Modifier.fillMaxSize()) {
                         BirdDetailScreen(
                             item = detailBird,
                             speciesSightings = speciesSightings,
                             speciesPhotos = speciesPhotos,
+                            speciesPositionText = posText,
+                            hasPreviousSpecies = hasPrev,
+                            hasNextSpecies = hasNext,
+                            onPreviousSpecies = {
+                                if (hasPrev) {
+                                    selectedSpeciesIdForDetail = navigationList[currentDetailIndex - 1].species.id
+                                }
+                            },
+                            onNextSpecies = {
+                                if (hasNext) {
+                                    selectedSpeciesIdForDetail = navigationList[currentDetailIndex + 1].species.id
+                                }
+                            },
                             onRequestImage = saalfeldViewModel::requestSpeciesImage,
                             onCreateSighting = { draft ->
                                 saalfeldViewModel.recordSighting(
@@ -556,6 +583,18 @@ private fun AuthenticatedAppShell(
                         SightingsHistoryScreen(
                             sightings = userSightings,
                             allBirds = allBirds,
+                            onCreateSighting = { species, draft ->
+                                saalfeldViewModel.recordSighting(
+                                    species = species,
+                                    count = draft.count,
+                                    source = SightingSource.REGISTER,
+                                    observedAtMillis = draft.observedAtMillis,
+                                    latitude = draft.latitude,
+                                    longitude = draft.longitude,
+                                    locationLabel = draft.locationLabel,
+                                    note = draft.note
+                                )
+                            },
                             onUpdateSighting = { sightingId, draft ->
                                 saalfeldViewModel.updateSighting(
                                     sightingId = sightingId,
@@ -712,10 +751,14 @@ private fun AuthenticatedAppShell(
                                                     userPhotos = userPhotos,
                                                     searchQuery = searchQuery,
                                                     selectedRarity = selectedRarity,
+                                                    selectedFamily = selectedFamily,
+                                                    availableFamilies = availableFamilies,
                                                     discoveryFilter = discoveryFilter,
                                                     onSearchQueryChange = saalfeldViewModel::updateSearchQuery,
                                                     onToggleRarity = saalfeldViewModel::toggleRarityFilter,
+                                                    onSelectFamily = saalfeldViewModel::setFamilyFilter,
                                                     onDiscoveryFilterChange = saalfeldViewModel::setDiscoveryFilter,
+                                                    onResetFilters = saalfeldViewModel::resetRegisterFilters,
                                                     onRequestImage = saalfeldViewModel::requestSpeciesImage,
                                                     onOpenSpeciesDetail = { item ->
                                                         selectedSpeciesIdForDetail = item.species.id
@@ -752,23 +795,30 @@ private fun AuthenticatedAppShell(
                                                     allBirds = allBirds,
                                                     savedPhotos = userPhotos,
                                                     onPhotoReady = { bitmap ->
-                                                        photoViewModel.analyzePhoto(bitmap, allBirds)
+                                                        photoViewModel.analyzePhoto(bitmap, allBirds, appContext)
                                                     },
                                                     onSwitchToManual = photoViewModel::switchToManualPicker,
                                                     onSelectSpeciesManually = { species, prevCount ->
                                                         photoViewModel.selectSpeciesManually(species, prevCount)
                                                     },
                                                     onConfirmOkay = { species, count, source, bitmap ->
+                                                        photoViewModel.setConfirmationSaving(true)
                                                         saalfeldViewModel.saveBirdPhoto(
                                                             bitmap = bitmap,
                                                             species = species,
-                                                            showFeedback = false
+                                                            showFeedback = false,
+                                                            onError = { err ->
+                                                                photoViewModel.setConfirmationSaving(false, err)
+                                                            }
                                                         ) { savedPhoto ->
                                                             saalfeldViewModel.recordSighting(
                                                                 species = species,
                                                                 count = count,
                                                                 source = source,
-                                                                photoId = savedPhoto.id
+                                                                photoId = savedPhoto.id,
+                                                                onError = { err ->
+                                                                    photoViewModel.setConfirmationSaving(false, err)
+                                                                }
                                                             ) {
                                                                 photoViewModel.resetToCamera()
                                                             }

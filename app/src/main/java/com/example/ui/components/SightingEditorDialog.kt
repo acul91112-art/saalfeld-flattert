@@ -75,6 +75,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 data class SightingDraftResult(
     val count: Int,
@@ -370,7 +371,7 @@ fun SightingEditorDialog(
                         val selectedUtc = state.selectedDateMillis
                         if (selectedUtc != null) {
                             val prevCal = Calendar.getInstance(Locale.GERMANY).apply { timeInMillis = observedAtMillis }
-                            val pickedCal = Calendar.getInstance().apply { timeInMillis = selectedUtc }
+                            val pickedCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = selectedUtc }
                             prevCal.set(
                                 pickedCal.get(Calendar.YEAR),
                                 pickedCal.get(Calendar.MONTH),
@@ -489,8 +490,8 @@ fun MapLocationPickerDialog(
     onClearLocation: () -> Unit,
     onConfirmLocation: (Double, Double, String) -> Unit
 ) {
-    var selectedLat by remember { mutableStateOf(initialLat) }
-    var selectedLon by remember { mutableStateOf(initialLon) }
+    var selectedLat by remember(initialLat, initialLon) { mutableStateOf(initialLat) }
+    var selectedLon by remember(initialLat, initialLon) { mutableStateOf(initialLon) }
     var resolvedLabel by remember(initialLat, initialLon) {
         mutableStateOf(ThuringiaGeo.nearestLandmarkLabel(initialLat, initialLon))
     }

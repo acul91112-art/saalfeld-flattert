@@ -59,7 +59,7 @@ class BirdImageResolver(private val catalogStore: BirdCatalogStore) {
                 requestMethod = "GET"
                 connectTimeout = 5000
                 readTimeout = 5000
-                setRequestProperty("User-Agent", "SaalfeldFlattert/1.0 (Android; Birdwatching App)")
+                setRequestProperty("User-Agent", "SaalfeldFlattertApp/3.0 (Android Bird Guide)")
                 setRequestProperty("Accept", "application/json")
             }
             if (connection.responseCode == HttpURLConnection.HTTP_OK) {
@@ -67,7 +67,15 @@ class BirdImageResolver(private val catalogStore: BirdCatalogStore) {
                 val json = JSONObject(body)
                 val thumb = json.optJSONObject("thumbnail")?.optString("source")
                 val original = json.optJSONObject("originalimage")?.optString("source")
-                thumb?.takeIf { it.startsWith("http") } ?: original?.takeIf { it.startsWith("http") }
+                listOfNotNull(thumb, original).firstOrNull { candidate ->
+                    val low = candidate.lowercase().substringBefore('?')
+                    candidate.startsWith("http") &&
+                        !low.endsWith(".svg") &&
+                        !low.contains(".svg/") &&
+                        !low.contains("range") &&
+                        !low.contains("distribution") &&
+                        !low.contains("verbreitung")
+                }
             } else {
                 null
             }

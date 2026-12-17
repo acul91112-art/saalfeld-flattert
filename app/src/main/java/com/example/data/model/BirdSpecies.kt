@@ -19,6 +19,9 @@ data class BirdSpecies(
     val firstDiscoveryBonus: Int
         get() = rarity * 50
 
+    val localPhotoAssetUri: String
+        get() = "file:///android_asset/bird_photos/$id.jpg"
+
     val wikiArticleUrl: String
         get() = "https://de.wikipedia.org/wiki/${scientificName.replace(' ', '_')}"
 }

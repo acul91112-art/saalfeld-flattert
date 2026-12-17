@@ -22,11 +22,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -34,8 +41,11 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,6 +89,7 @@ private enum class HistoryFilter(val label: String) {
 fun SightingsHistoryScreen(
     sightings: List<SightingEntry>,
     allBirds: List<BirdWithProgress>,
+    onCreateSighting: ((BirdSpecies, SightingDraftResult) -> Unit)? = null,
     onUpdateSighting: (String, SightingDraftResult) -> Unit,
     onDeleteSighting: (String) -> Unit,
     onOpenSpeciesDetail: (BirdWithProgress) -> Unit,
@@ -88,6 +99,8 @@ fun SightingsHistoryScreen(
 
     var filter by remember { mutableStateOf(HistoryFilter.ALL) }
     var editingPair by remember { mutableStateOf<Pair<SightingEntry, BirdSpecies>?>(null) }
+    var showCreateSpeciesPicker by remember { mutableStateOf(false) }
+    var creatingForSpecies by remember { mutableStateOf<BirdSpecies?>(null) }
 
     val birdsById = remember(allBirds) { allBirds.associateBy { it.species.id } }
     val dateFmt = remember { SimpleDateFormat("dd.MM.yyyy · HH:mm", Locale.GERMANY) }
@@ -124,7 +137,7 @@ fun SightingsHistoryScreen(
                             tint = TextWhite
                         )
                     }
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Beobachtungshistorie",
                             style = MaterialTheme.typography.titleLarge,
@@ -135,6 +148,22 @@ fun SightingsHistoryScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = EmeraldPrimary
                         )
+                    }
+                    if (onCreateSighting != null && allBirds.isNotEmpty()) {
+                        Button(
+                            onClick = { showCreateSpeciesPicker = true },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EmeraldPrimary,
+                                contentColor = com.example.ui.theme.ForestDeep
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Neu", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
 
@@ -325,6 +354,95 @@ fun SightingsHistoryScreen(
             onDelete = {
                 editingPair = null
                 onDeleteSighting(entry.id)
+            }
+        )
+    }
+
+    if (showCreateSpeciesPicker) {
+        var speciesQuery by remember { mutableStateOf("") }
+        val filteredSpecies = remember(allBirds, speciesQuery) {
+            val q = speciesQuery.trim().lowercase()
+            val list = if (q.isEmpty()) {
+                allBirds.map { it.species }
+            } else {
+                allBirds.map { it.species }.filter {
+                    it.germanName.lowercase().contains(q) ||
+                        it.scientificName.lowercase().contains(q) ||
+                        it.family.lowercase().contains(q)
+                }
+            }
+            list.take(60)
+        }
+        AlertDialog(
+            onDismissRequest = { showCreateSpeciesPicker = false },
+            containerColor = ForestSurface,
+            title = { Text("Vogelart wählen", color = TextWhite) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = speciesQuery,
+                        onValueChange = { speciesQuery = it },
+                        placeholder = { Text("Art suchen...") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = EmeraldPrimary) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = EmeraldPrimary,
+                            unfocusedBorderColor = ForestOutline,
+                            focusedTextColor = TextWhite,
+                            unfocusedTextColor = TextWhite
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 300.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(filteredSpecies, key = { it.id }) { sp ->
+                            Surface(
+                                color = ForestElevated,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, ForestOutline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        showCreateSpeciesPicker = false
+                                        creatingForSpecies = sp
+                                    }
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                    Text(sp.germanName, style = MaterialTheme.typography.titleSmall, color = TextWhite)
+                                    Text(
+                                        text = "${sp.scientificName} · ${sp.family}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSage
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCreateSpeciesPicker = false }) {
+                    Text("Abbrechen", color = TextSage)
+                }
+            }
+        )
+    }
+
+    creatingForSpecies?.let { sp ->
+        SightingEditorDialog(
+            species = sp,
+            isEditing = false,
+            onDismiss = { creatingForSpecies = null },
+            onSave = { draft ->
+                creatingForSpecies = null
+                onCreateSighting?.invoke(sp, draft)
             }
         )
     }

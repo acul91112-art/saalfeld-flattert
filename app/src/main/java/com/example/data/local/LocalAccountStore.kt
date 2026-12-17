@@ -445,6 +445,8 @@ class LocalAccountStore private constructor(context: Context) {
             list.add(0, record)
             map[userId] = list
             _photosByUser.value = map
+            val progressList = _progressByUser.value[userId].orEmpty().values.toList()
+            recomputeStatsLocked(userId = userId, progressList = progressList)
             saveToPrefsLocked()
         }
         return record
@@ -483,6 +485,8 @@ class LocalAccountStore private constructor(context: Context) {
                 if (s.photoId == photoId) s.copy(photoId = null) else s
             }
             _sightingsByUser.value = sightingsMap
+            val progressList = _progressByUser.value[userId].orEmpty().values.toList()
+            recomputeStatsLocked(userId = userId, progressList = progressList)
             saveToPrefsLocked()
         }
         return removedPath
@@ -689,8 +693,8 @@ class LocalAccountStore private constructor(context: Context) {
     private fun recomputeStatsLocked(
         userId: String,
         progressList: List<SpeciesProgressRecord>,
-        addedBirds: Int,
-        addedPoints: Long,
+        addedBirds: Int = 0,
+        addedPoints: Long = 0L,
         recomputePeriodFromSightings: Boolean = false
     ) {
         val totalBirds = progressList.sumOf { it.count }
@@ -709,10 +713,70 @@ class LocalAccountStore private constructor(context: Context) {
         val r4Birds = progressList.filter { it.rarity == 4 }.sumOf { it.count }
         val r5Birds = progressList.filter { it.rarity == 5 }.sumOf { it.count }
 
+        val now = System.currentTimeMillis()
         val weekKey = PeriodKeys.currentWeekKey()
         val monthKey = PeriodKeys.currentMonthKey()
         val yearKey = PeriodKeys.currentYearKey()
         val userSightings = _sightingsByUser.value[userId].orEmpty()
+        val userPhotos = _photosByUser.value[userId].orEmpty()
+        val rarityById = progressList.associate { it.speciesId to it.rarity }
+
+        var nextWeekBirds = 0L
+        var nextWeekPoints = 0L
+        var nextMonthBirds = 0L
+        var nextMonthPoints = 0L
+        var nextYearBirds = 0L
+        var nextYearPoints = 0L
+        var computedXp = 0L
+
+        if (userSightings.isNotEmpty()) {
+            val seenSpecies = mutableSetOf<String>()
+            userSightings.sortedBy { it.observedAtMillis }.forEach { entry ->
+                val isFirst = seenSpecies.add(entry.speciesId)
+                val rarity = rarityById[entry.speciesId] ?: 1
+                val entryPoints = entry.count.toLong() * (rarity * 10L) +
+                    if (isFirst) rarity * 50L else 0L
+                val entryXp = LevelSystem.xpForSighting(
+                    rarity = rarity,
+                    count = entry.count,
+                    isFirstDiscovery = isFirst,
+                    hasPhoto = entry.photoId != null
+                )
+                computedXp += entryXp
+                if (TimeWindows.isThisWeek(entry.observedAtMillis, now)) {
+                    nextWeekBirds += entry.count
+                    nextWeekPoints += entryPoints
+                }
+                if (TimeWindows.isThisMonth(entry.observedAtMillis, now)) {
+                    nextMonthBirds += entry.count
+                    nextMonthPoints += entryPoints
+                }
+                if (TimeWindows.isThisYear(entry.observedAtMillis, now)) {
+                    nextYearBirds += entry.count
+                    nextYearPoints += entryPoints
+                }
+            }
+            computedXp += userPhotos.count { it.sightingId == null } * 25L
+        } else {
+            computedXp = progressList.filter { it.discovered }.sumOf { item ->
+                LevelSystem.xpForSighting(item.rarity, item.count.coerceAtLeast(1), true, false)
+            } + userPhotos.size * 25L
+            progressList.filter { it.discovered && it.count > 0 && it.updatedAt > 0L }.forEach { item ->
+                val pts = item.count.toLong() * (item.rarity * 10L) + item.rarity * 50L
+                if (TimeWindows.isThisWeek(item.updatedAt, now)) {
+                    nextWeekBirds += item.count
+                    nextWeekPoints += pts
+                }
+                if (TimeWindows.isThisMonth(item.updatedAt, now)) {
+                    nextMonthBirds += item.count
+                    nextMonthPoints += pts
+                }
+                if (TimeWindows.isThisYear(item.updatedAt, now)) {
+                    nextYearBirds += item.count
+                    nextYearPoints += pts
+                }
+            }
+        }
 
         val acc = _accounts.value.firstOrNull { it.userId == userId } ?: return
         ensurePublicProfileExistsLocked(acc)
@@ -720,40 +784,11 @@ class LocalAccountStore private constructor(context: Context) {
             if (profile.userId != userId) {
                 profile
             } else {
-                val periodStats =
-                    if (recomputePeriodFromSightings) {
-                        val wb = userSightings.filter { TimeWindows.isThisWeek(it.observedAtMillis) }.sumOf { it.count }.toLong()
-                        val mb = userSightings.filter { TimeWindows.isThisMonth(it.observedAtMillis) }.sumOf { it.count }.toLong()
-                        val yb = totalBirds.toLong()
-                        listOf(wb, wb * 15L, mb, mb * 15L, yb, totalPoints)
-                    } else {
-                        val baseWeekBirds = if (profile.weekKey == weekKey) profile.weekBirds else 0L
-                        val baseWeekPoints = if (profile.weekKey == weekKey) profile.weekPoints else 0L
-                        val baseMonthBirds = if (profile.monthKey == monthKey) profile.monthBirds else 0L
-                        val baseMonthPoints = if (profile.monthKey == monthKey) profile.monthPoints else 0L
-                        val baseYearBirds = if (profile.yearKey == yearKey) profile.yearBirds else 0L
-                        val baseYearPoints = if (profile.yearKey == yearKey) profile.yearPoints else 0L
-
-                        listOf(
-                            maxOf(baseWeekBirds + addedBirds, if (totalBirds > 0 && baseWeekBirds == 0L && addedBirds == 0) totalBirds.toLong() else 0L),
-                            maxOf(baseWeekPoints + addedPoints, if (totalPoints > 0L && baseWeekPoints == 0L && addedPoints == 0L) totalPoints else 0L),
-                            maxOf(baseMonthBirds + addedBirds, if (totalBirds > 0 && baseMonthBirds == 0L && addedBirds == 0) totalBirds.toLong() else 0L),
-                            maxOf(baseMonthPoints + addedPoints, if (totalPoints > 0L && baseMonthPoints == 0L && addedPoints == 0L) totalPoints else 0L),
-                            maxOf(baseYearBirds + addedBirds, if (totalBirds > 0 && baseYearBirds == 0L && addedBirds == 0) totalBirds.toLong() else 0L),
-                            maxOf(baseYearPoints + addedPoints, if (totalPoints > 0L && baseYearPoints == 0L && addedPoints == 0L) totalPoints else 0L)
-                        )
-                    }
-                val nextWeekBirds = periodStats[0]
-                val nextWeekPoints = periodStats[1]
-                val nextMonthBirds = periodStats[2]
-                val nextMonthPoints = periodStats[3]
-                val nextYearBirds = periodStats[4]
-                val nextYearPoints = periodStats[5]
-
                 profile.copy(
                     totalBirds = totalBirds.toLong(),
                     totalSpecies = totalSpecies.toLong(),
                     totalPoints = totalPoints,
+                    totalXp = computedXp,
                     rarity1Species = r1Species.toLong(),
                     rarity2Species = r2Species.toLong(),
                     rarity3Species = r3Species.toLong(),
@@ -867,6 +902,7 @@ class LocalAccountStore private constructor(context: Context) {
                             totalBirds = obj.optLong("totalBirds", 0L),
                             totalSpecies = obj.optLong("totalSpecies", 0L),
                             totalPoints = obj.optLong("totalPoints", 0L),
+                            totalXp = obj.optLong("totalXp", 0L),
                             rarity1Species = obj.optLong("rarity1Species", 0L),
                             rarity2Species = obj.optLong("rarity2Species", 0L),
                             rarity3Species = obj.optLong("rarity3Species", 0L),
@@ -1069,6 +1105,7 @@ class LocalAccountStore private constructor(context: Context) {
                         put("totalBirds", p.totalBirds)
                         put("totalSpecies", p.totalSpecies)
                         put("totalPoints", p.totalPoints)
+                        put("totalXp", p.totalXp)
                         put("rarity1Species", p.rarity1Species)
                         put("rarity2Species", p.rarity2Species)
                         put("rarity3Species", p.rarity3Species)
