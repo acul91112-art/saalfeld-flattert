@@ -284,16 +284,16 @@ fun HomeScreen(
                         )
                         Text(
                             text = if (stats.pendingSyncCount > 0) {
-                                "${stats.pendingSyncCount} Beobachtung(en) warten auf Sync"
+                                "${stats.pendingSyncCount} Beobachtung(en) bereit"
                             } else {
-                                "Cloud-Backup & Bestenliste synchron"
+                                "Alle Entdeckungen auf diesem Gerät gesichert"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextWhite
                         )
                     }
                     Text(
-                        text = "Abgleichen",
+                        text = "Aktualisieren",
                         style = MaterialTheme.typography.labelMedium,
                         color = EmeraldPrimary
                     )
@@ -417,7 +417,7 @@ fun HomeScreen(
                     Column {
                         Text(account.username, color = TextWhite)
                         Text(
-                            text = account.email,
+                            text = "Aktives Vogelprofil",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSage
                         )
@@ -427,7 +427,7 @@ fun HomeScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Deine Entdeckungen werden automatisch in deinem Konto gespeichert und mit der Bestenliste synchronisiert.",
+                        text = "Deine Entdeckungen werden automatisch für deinen Namen gespeichert und bleiben erhalten, wenn du dich abmeldest.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSage
                     )

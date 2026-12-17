@@ -1,7 +1,6 @@
 package com.example.ui.viewmodel
 
 import android.content.Context
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.SaalfeldDatabase
@@ -15,22 +14,12 @@ import com.example.data.model.SightingSource
 import com.example.data.model.UserAccount
 import com.example.data.remote.BirdRepository
 import com.example.data.remote.SightingResult
-import com.google.firebase.firestore.FirebaseFirestoreException
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -54,34 +43,20 @@ enum class LeaderboardScope(val label: String) {
 class SaalfeldViewModel(
     private val repository: BirdRepository,
     private val currentUserId: String,
-    val currentUserEmail: String,
     appContext: Context
 ) : ViewModel() {
 
     private val appCtx = appContext.applicationContext
 
-    private val accountReloadTrigger = MutableStateFlow(0)
-    val accountLoadingStep: StateFlow<String> = repository.accountLoadingStep
+    val accountState: StateFlow<UiState<UserAccount?>> = repository.observeAccount(currentUserId)
+        .map<UserAccount?, UiState<UserAccount?>> { UiState.Success(it) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = UiState.Loading
+        )
 
-    private val _accountState = MutableStateFlow<UiState<UserAccount?>>(UiState.Loading)
-    val accountState: StateFlow<UiState<UserAccount?>> = _accountState.asStateFlow()
-
-    private var accountLoadJob: Job? = null
-    private var accountWatchdogJob: Job? = null
-    private var accountSnapshotJob: Job? = null
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val myPublicProfileFlow = accountReloadTrigger.flatMapLatest {
-        repository.observeMyPublicProfile(currentUserId)
-            .catch { error ->
-                val firestoreError = unwrapFirestoreError(error)
-                if (firestoreError == null && error is CancellationException) throw error
-                Log.w(TAG, "Error observing own public profile", firestoreError ?: error)
-                emit(null)
-            }
-    }
-
-    val myPublicProfile: StateFlow<PublicBirdProfile?> = myPublicProfileFlow
+    val myPublicProfile: StateFlow<PublicBirdProfile?> = repository.observeMyPublicProfile(currentUserId)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000L),
@@ -104,27 +79,15 @@ class SaalfeldViewModel(
         initialValue = PersonalStats()
     )
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val publicProfilesState: StateFlow<UiState<List<PublicBirdProfile>>> = accountReloadTrigger
-        .flatMapLatest {
-            repository.observePublicProfiles()
-                .map<List<PublicBirdProfile>, UiState<List<PublicBirdProfile>>> { profiles ->
-                    UiState.Success(
-                        profiles.sortedWith(
-                            compareByDescending<PublicBirdProfile> { it.totalPoints }
-                                .thenByDescending { it.totalBirds }
-                                .thenBy { it.usernameLower }
-                        )
-                    )
-                }
-                .onStart { emit(UiState.Loading) }
-                .catch { error ->
-                    val firestoreError = unwrapFirestoreError(error)
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val rootError = firestoreError ?: error
-                    Log.w(TAG, "Error observing leaderboard", rootError)
-                    emit(UiState.Error(rootError.message ?: "Bestenliste konnte nicht geladen werden."))
-                }
+    val publicProfilesState: StateFlow<UiState<List<PublicBirdProfile>>> = repository.observePublicProfiles()
+        .map<List<PublicBirdProfile>, UiState<List<PublicBirdProfile>>> { profiles ->
+            UiState.Success(
+                profiles.sortedWith(
+                    compareByDescending<PublicBirdProfile> { it.totalPoints }
+                        .thenByDescending { it.totalBirds }
+                        .thenBy { it.usernameLower }
+                )
+            )
         }
         .stateIn(
             scope = viewModelScope,
@@ -132,27 +95,14 @@ class SaalfeldViewModel(
             initialValue = UiState.Loading
         )
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val friendsState: StateFlow<UiState<List<FriendLinkDoc>>> = accountReloadTrigger
-        .flatMapLatest {
-            repository.observeFriends(currentUserId)
-                .map<List<FriendLinkDoc>, UiState<List<FriendLinkDoc>>> { UiState.Success(it) }
-                .onStart { emit(UiState.Loading) }
-                .catch { error ->
-                    val firestoreError = unwrapFirestoreError(error)
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val rootError = firestoreError ?: error
-                    Log.w(TAG, "Error observing friends", rootError)
-                    emit(UiState.Error(rootError.message ?: "Freundesliste konnte nicht geladen werden."))
-                }
-        }
+    val friendsState: StateFlow<UiState<List<FriendLinkDoc>>> = repository.observeFriends(currentUserId)
+        .map<List<FriendLinkDoc>, UiState<List<FriendLinkDoc>>> { UiState.Success(it) }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000L),
             initialValue = UiState.Loading
         )
 
-    // Register search & filter state
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
@@ -198,60 +148,9 @@ class SaalfeldViewModel(
     val profileError: StateFlow<String?> = _profileError.asStateFlow()
 
     init {
-        loadAccountNow()
         viewModelScope.launch {
             SaalfeldDatabase.ensureCatalogSeeded(appCtx)
-        }
-    }
-
-    private fun loadAccountNow() {
-        accountLoadJob?.cancel()
-        accountWatchdogJob?.cancel()
-        accountSnapshotJob?.cancel()
-        _accountState.value = UiState.Loading
-        accountWatchdogJob = viewModelScope.launch {
-            delay(12_000L)
-            if (_accountState.value is UiState.Loading) {
-                _accountState.value = UiState.Error(
-                    "Zeitüberschreitung bei Schritt „${repository.accountLoadingStep.value}“. Bitte Internetverbindung prüfen und erneut versuchen."
-                )
-                accountLoadJob?.cancel()
-            }
-        }
-        accountLoadJob = viewModelScope.launch {
-            try {
-                val result = repository.loadInitialUserAccount(currentUserId)
-                accountWatchdogJob?.cancel()
-                result.onSuccess { account ->
-                    _accountState.value = UiState.Success(account)
-                    if (account != null) {
-                        launch {
-                            repository.syncProgressFromCloud(currentUserId)
-                        }
-                    }
-                    accountSnapshotJob = viewModelScope.launch {
-                        repository.observeUserAccountSnapshots(currentUserId).collect { liveAccount ->
-                            if (liveAccount != null) {
-                                _accountState.value = UiState.Success(liveAccount)
-                            }
-                        }
-                    }
-                }.onFailure { error ->
-                    val firestoreError = unwrapFirestoreError(error)
-                    val rootError = firestoreError ?: error
-                    Log.w(TAG, "Error loading user account", rootError)
-                    _accountState.value = UiState.Error(
-                        rootError.message ?: "Konto konnte nicht geladen werden."
-                    )
-                }
-            } catch (t: Throwable) {
-                accountWatchdogJob?.cancel()
-                currentCoroutineContext().ensureActive()
-                Log.w(TAG, "Unexpected throwable loading account", t)
-                _accountState.value = UiState.Error(
-                    t.localizedMessage ?: "Konto konnte nicht geladen werden (${t.javaClass.simpleName})."
-                )
-            }
+            repository.refreshLocalProfileStats(currentUserId)
         }
     }
 
@@ -273,11 +172,6 @@ class SaalfeldViewModel(
 
     fun clearProfileError() {
         _profileError.value = null
-    }
-
-    fun retryLoadAccount() {
-        accountReloadTrigger.value += 1
-        loadAccountNow()
     }
 
     fun requestSpeciesImage(species: BirdSpecies) {
@@ -302,27 +196,13 @@ class SaalfeldViewModel(
             _profileError.value = null
             val result = repository.saveOrUpdateProfile(
                 userId = currentUserId,
-                email = currentUserEmail,
                 usernameInput = username,
                 avatarId = avatarId,
                 avatarBase64 = avatarBase64
             )
             _isBusy.value = false
             result.onSuccess {
-                val trimmedUsername = username.trim()
-                _accountState.value = UiState.Success(
-                    UserAccount(
-                        docId = currentUserId,
-                        userId = currentUserId,
-                        username = trimmedUsername,
-                        usernameLower = trimmedUsername.lowercase(),
-                        email = currentUserEmail,
-                        avatarId = avatarId.ifBlank { "kingfisher" },
-                        avatarBase64 = avatarBase64
-                    )
-                )
                 _feedbackMessage.value = "Profil gespeichert!"
-                repository.syncPendingSightings(currentUserId)
                 onSuccess()
             }.onFailure { err ->
                 _profileError.value = err.localizedMessage ?: "Profil konnte nicht gespeichert werden."
@@ -346,10 +226,9 @@ class SaalfeldViewModel(
             )
             _isBusy.value = false
             result.onSuccess { outcome ->
-                val syncNote = if (outcome.syncedToCloud) "" else " (offline zwischengespeichert)"
                 val discoveryNote = if (outcome.isFirstDiscovery) " · Neue Art entdeckt!" else ""
                 _feedbackMessage.value =
-                    "${outcome.addedCount}× ${species.germanName} (+${outcome.pointsEarned} Pkt)$discoveryNote$syncNote"
+                    "${outcome.addedCount}× ${species.germanName} (+${outcome.pointsEarned} Pkt)$discoveryNote"
                 onComplete(outcome)
             }.onFailure { err ->
                 _feedbackMessage.value = err.localizedMessage ?: "Beobachtung konnte nicht gespeichert werden."
@@ -359,40 +238,26 @@ class SaalfeldViewModel(
 
     fun syncNow() {
         viewModelScope.launch {
-            _isBusy.value = true
-            val res = repository.syncPendingSightings(currentUserId)
-            _isBusy.value = false
-            res.onSuccess { count ->
-                _feedbackMessage.value = if (count > 0) {
-                    "$count gespeicherte Beobachtung(en) synchronisiert."
-                } else {
-                    "Alle Daten sind aktuell."
-                }
-            }.onFailure {
-                _feedbackMessage.value = "Keine Verbindung zur Synchronisation – bleibt lokal gesichert."
-            }
+            repository.refreshLocalProfileStats(currentUserId)
+            _feedbackMessage.value = "Alle lokalen Daten sind aktuell."
         }
     }
 
     fun addFriend(target: PublicBirdProfile) {
-        viewModelScope.launch {
-            val result = repository.addFriend(currentUserId, target)
-            result.onSuccess {
-                _feedbackMessage.value = "${target.username} als Freund hinzugefügt."
-            }.onFailure { err ->
-                _feedbackMessage.value = err.localizedMessage ?: "Freund konnte nicht hinzugefügt werden."
-            }
+        val result = repository.addFriend(currentUserId, target)
+        result.onSuccess {
+            _feedbackMessage.value = "${target.username} als Freund hinzugefügt."
+        }.onFailure { err ->
+            _feedbackMessage.value = err.localizedMessage ?: "Freund konnte nicht hinzugefügt werden."
         }
     }
 
     fun removeFriend(friendUid: String, username: String) {
-        viewModelScope.launch {
-            val result = repository.removeFriend(currentUserId, friendUid)
-            result.onSuccess {
-                _feedbackMessage.value = "$username aus Freunden entfernt."
-            }.onFailure { err ->
-                _feedbackMessage.value = err.localizedMessage ?: "Konnte Freund nicht entfernen."
-            }
+        val result = repository.removeFriend(currentUserId, friendUid)
+        result.onSuccess {
+            _feedbackMessage.value = "$username aus Freunden entfernt."
+        }.onFailure { err ->
+            _feedbackMessage.value = err.localizedMessage ?: "Konnte Freund nicht entfernen."
         }
     }
 
@@ -421,14 +286,5 @@ class SaalfeldViewModel(
                 compareBy<PublicBirdProfile> { it.activeYearBirds(yk) }
                     .thenBy { it.activeYearPoints(yk) }
             )
-    }
-
-    private fun unwrapFirestoreError(error: Throwable): FirebaseFirestoreException? =
-        generateSequence(error) { it.cause }
-            .filterIsInstance<FirebaseFirestoreException>()
-            .firstOrNull()
-
-    companion object {
-        private const val TAG = "SaalfeldVM"
     }
 }

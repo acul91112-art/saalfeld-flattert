@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -56,7 +55,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,14 +65,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.local.LocalAccountStore
 import com.example.data.remote.BirdRepository
 import com.example.data.remote.configureAppCheck
-import com.example.data.remote.signOutUser
 import com.example.ui.components.ForestBackdrop
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BirdRegisterScreen
@@ -97,15 +94,7 @@ import com.example.ui.theme.TextWhite
 import com.example.ui.viewmodel.PhotoIdentifyViewModel
 import com.example.ui.viewmodel.SaalfeldViewModel
 import com.example.ui.viewmodel.UiState
-import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
 
 enum class MainTab(
     val label: String,
@@ -137,7 +126,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installCrashDiagnosticHandler(applicationContext)
         super.onCreate(savedInstanceState)
-        // App Check MUST be configured before Firebase / ViewModels / setContent
+        // App Check MUST be configured before Firebase AI / ViewModels / setContent
         configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
@@ -182,14 +171,6 @@ private fun installCrashDiagnosticHandler(appContext: Context) {
         }
         previous?.uncaughtException(thread, throwable)
     }
-}
-
-private fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
-    val listener = FirebaseAuth.AuthStateListener { auth ->
-        trySend(auth.currentUser)
-    }
-    addAuthStateListener(listener)
-    awaitClose { removeAuthStateListener(listener) }
 }
 
 @Composable
@@ -259,88 +240,52 @@ private fun SaalfeldFlattertApp() {
         return
     }
 
-    val firebaseReady = remember(context) {
+    // Initialize Firebase silently if google-services.json is bundled (needed for AI photo ID)
+    remember(context) {
         try {
-            FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    if (!firebaseReady) {
-        ForestBackdrop {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    color = ForestSurface,
-                    shape = RoundedCornerShape(22.dp),
-                    border = BorderStroke(1.dp, ErrorCoral.copy(alpha = 0.6f)),
-                    modifier = Modifier.widthIn(max = 460.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = "Firebase-Konfiguration fehlt",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = TextWhite,
-                            textAlign = TextAlign.Center
-                        )
-                        Text(
-                            text = "Diese APK wurde ohne google-services.json gebaut. Hinterlege den Inhalt von app/google-services.json auf GitHub unter Settings -> Secrets -> Actions als GOOGLE_SERVICES_JSON und starte den Build dort neu.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSage,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
+            if (FirebaseApp.getApps(context).isEmpty()) {
+                FirebaseApp.initializeApp(context)
             }
-        }
-        return
-    }
-
-    val authInstance = remember {
-        try {
-            Firebase.auth
         } catch (_: Throwable) {
-            null
         }
+        true
     }
-    if (authInstance == null) {
+
+    val accountStore = remember(context) {
+        LocalAccountStore.getInstance(context.applicationContext)
+    }
+    val activeUserId by accountStore.activeUserId.collectAsStateWithLifecycle()
+    val savedAccounts by accountStore.accounts.collectAsStateWithLifecycle()
+
+    val uid = activeUserId
+    if (uid.isNullOrBlank()) {
+        AuthScreen(
+            existingAccounts = savedAccounts,
+            onNameLogin = { name, avatarId ->
+                accountStore.signInWithName(nameInput = name, avatarId = avatarId)
+            },
+            onQuickSelectAccount = { selectedId ->
+                accountStore.signInExisting(selectedId)
+            }
+        )
         return
     }
 
-    val authFlow = remember(authInstance) { authInstance.authStateFlow() }
-    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = authInstance.currentUser)
-
-    val user = currentUser
-    if (user == null) {
-        AuthScreen(onAuthSuccess = {})
-        return
-    }
-
-    key(user.uid) {
-        AuthenticatedAppShell(user = user)
+    key(uid) {
+        AuthenticatedAppShell(
+            uid = uid,
+            accountStore = accountStore
+        )
     }
 }
 
 @Composable
-private fun AuthenticatedAppShell(user: FirebaseUser) {
+private fun AuthenticatedAppShell(
+    uid: String,
+    accountStore: LocalAccountStore
+) {
     val context = LocalContext.current
     val appContext = context.applicationContext
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
-    val uid = user.uid
-    val email = user.email ?: ""
 
     val saalfeldViewModel: SaalfeldViewModel = viewModel(
         key = uid,
@@ -349,7 +294,6 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
                 SaalfeldViewModel(
                     repository = BirdRepository(appContext),
                     currentUserId = uid,
-                    currentUserEmail = email,
                     appContext = appContext
                 )
             }
@@ -358,7 +302,6 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
     val photoViewModel: PhotoIdentifyViewModel = viewModel(key = uid)
 
     val accountState by saalfeldViewModel.accountState.collectAsStateWithLifecycle()
-    val accountLoadingStep by saalfeldViewModel.accountLoadingStep.collectAsStateWithLifecycle()
     val isBusy by saalfeldViewModel.isBusy.collectAsStateWithLifecycle()
     val feedbackMessage by saalfeldViewModel.feedbackMessage.collectAsStateWithLifecycle()
     val profileError by saalfeldViewModel.profileError.collectAsStateWithLifecycle()
@@ -379,13 +322,6 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
 
     when (val accState = accountState) {
         UiState.Loading -> {
-            var elapsedSeconds by remember(uid) { mutableStateOf(0) }
-            LaunchedEffect(uid) {
-                while (true) {
-                    delay(1000L)
-                    elapsedSeconds += 1
-                }
-            }
             ForestBackdrop {
                 Box(
                     modifier = Modifier
@@ -393,56 +329,7 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
                         .padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        modifier = Modifier.widthIn(max = 420.dp)
-                    ) {
-                        CircularProgressIndicator(color = EmeraldPrimary)
-                        Text(
-                            text = "Lade dein Vogelprofil...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSage
-                        )
-                        Text(
-                            text = "Version 1.0.5",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSage.copy(alpha = 0.55f)
-                        )
-                        if (elapsedSeconds >= 2) {
-                            Text(
-                                text = "Verbinde mit Cloud-Datenbank... ($elapsedSeconds s)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSage.copy(alpha = 0.85f),
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = accountLoadingStep,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSage.copy(alpha = 0.7f),
-                                textAlign = TextAlign.Center
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                OutlinedButton(
-                                    onClick = { saalfeldViewModel.retryLoadAccount() },
-                                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.6f)),
-                                    modifier = Modifier.height(48.dp)
-                                ) {
-                                    Text("Erneut laden", color = EmeraldPrimary)
-                                }
-                                OutlinedButton(
-                                    onClick = { signOutUser(credentialManager, scope) },
-                                    border = BorderStroke(1.dp, ForestOutline),
-                                    modifier = Modifier.height(48.dp)
-                                ) {
-                                    Text("Abmelden", color = TextSage)
-                                }
-                            }
-                        }
-                    }
+                    CircularProgressIndicator(color = EmeraldPrimary)
                 }
             }
         }
@@ -467,7 +354,7 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Text(
-                                text = "Verbindungsproblem",
+                                text = "Profilfehler",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = TextWhite
                             )
@@ -484,26 +371,14 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
                                     modifier = Modifier.padding(12.dp)
                                 )
                             }
-                            Button(
-                                onClick = { saalfeldViewModel.retryLoadAccount() },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = EmeraldPrimary,
-                                    contentColor = ForestDeep
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                            ) {
-                                Text("Erneut versuchen", fontWeight = FontWeight.Bold)
-                            }
                             OutlinedButton(
-                                onClick = { signOutUser(credentialManager, scope) },
+                                onClick = { accountStore.signOut() },
                                 border = BorderStroke(1.dp, ForestOutline),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
                             ) {
-                                Text("Abmelden", color = TextSage)
+                                Text("Zurück zur Anmeldung", color = TextSage)
                             }
                         }
                     }
@@ -521,7 +396,7 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
                     }
                 }
                 ProfileSetupScreen(
-                    initialUsername = account?.username ?: suggestUsername(user.displayName, email),
+                    initialUsername = account?.username ?: "Vogelfreund",
                     initialAvatarId = account?.avatarId ?: "kingfisher",
                     initialAvatarBase64 = account?.avatarBase64,
                     isSaving = isBusy,
@@ -545,6 +420,7 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
                     }
                 )
             } else if (showRegister) {
+                BackHandler { showRegister = false }
                 val allBirds by saalfeldViewModel.allBirds.collectAsStateWithLifecycle()
                 val filteredBirds by saalfeldViewModel.filteredBirds.collectAsStateWithLifecycle()
                 val searchQuery by saalfeldViewModel.searchQuery.collectAsStateWithLifecycle()
@@ -710,7 +586,7 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
                                                     saalfeldViewModel.clearProfileError()
                                                     isEditingProfile = true
                                                 },
-                                                onSignOut = { signOutUser(credentialManager, scope) },
+                                                onSignOut = { accountStore.signOut() },
                                                 contentPadding = screenPadding
                                             )
                                         }
@@ -777,11 +653,4 @@ private fun SaalfeldSnackbar(message: String) {
             color = EmeraldPrimary
         )
     }
-}
-
-private fun suggestUsername(displayName: String?, email: String): String {
-    val raw = displayName?.trim()?.takeIf { it.isNotEmpty() }
-        ?: email.substringBefore("@").trim()
-    val cleaned = raw.replace(Regex("\\s+"), " ").take(24)
-    return if (cleaned.length >= 3) cleaned else "Vogelfreund"
 }

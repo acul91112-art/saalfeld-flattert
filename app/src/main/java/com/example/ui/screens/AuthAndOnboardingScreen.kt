@@ -13,6 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,21 +24,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Eco
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,11 +55,9 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,14 +68,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.model.BirdAvatarPreset
-import com.example.data.remote.attemptAutoSignIn
-import com.example.data.remote.onGoogleSignInClicked
+import com.example.data.model.UserAccount
 import com.example.ui.components.BirdAvatarView
 import com.example.ui.components.ForestBackdrop
 import com.example.ui.theme.CrownGold
@@ -91,29 +90,21 @@ import java.io.ByteArrayOutputStream
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    existingAccounts: List<UserAccount> = emptyList(),
+    onNameLogin: (name: String, avatarId: String) -> Result<UserAccount>,
+    onQuickSelectAccount: (userId: String) -> Unit = {}
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
-    var isCheckingAutoLogin by remember { mutableStateOf(true) }
-    var isSigningIn by remember { mutableStateOf(false) }
+    var nameInput by remember { mutableStateOf("") }
+    var selectedAvatarId by remember { mutableStateOf(BirdAvatarPreset.KINGFISHER.id) }
     var authError by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = {
-                isCheckingAutoLogin = false
-                onAuthSuccess()
-            },
-            onUnauthenticated = {
-                isCheckingAutoLogin = false
-            },
-            scope = scope
-        )
+    fun submitName() {
+        val result = onNameLogin(nameInput, selectedAvatarId)
+        result.onFailure { err ->
+            authError = err.localizedMessage ?: "Bitte gib 3 bis 24 Zeichen für deinen Namen ein."
+        }.onSuccess {
+            authError = null
+        }
     }
 
     ForestBackdrop {
@@ -200,7 +191,7 @@ fun AuthScreen(
                         ) {
                             FeatureBullet("Über 340 echte Thüringer Vogelarten – auch offline nutzbar")
                             FeatureBullet("Kamera & KI-Bestimmung mit einem Tipp auf Fotos")
-                            FeatureBullet("Freunde einladen und in Wochen-, Monats- & Jahresranglisten klettern")
+                            FeatureBullet("Wochen-, Monats- & Jahresranglisten und Vogel-Avatare")
                         }
                     }
                 }
@@ -213,11 +204,132 @@ fun AuthScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (existingAccounts.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Gespeicherte Profile (antippen zum Starten):",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSage
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            existingAccounts.forEach { acc ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = ForestSurface,
+                                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.55f)),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable { onQuickSelectAccount(acc.userId) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        BirdAvatarView(
+                                            avatarId = acc.avatarId,
+                                            avatarBase64 = acc.avatarBase64,
+                                            size = 32.dp
+                                        )
+                                        Text(
+                                            text = acc.username,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = TextWhite
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = {
+                        nameInput = it.take(24)
+                        if (authError != null) authError = null
+                    },
+                    label = { Text("Dein Name (3–24 Zeichen)") },
+                    placeholder = { Text("z. B. Lukas") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = null,
+                            tint = EmeraldPrimary
+                        )
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submitName() }),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = EmeraldPrimary,
+                        unfocusedBorderColor = ForestOutline,
+                        focusedLabelColor = EmeraldPrimary,
+                        unfocusedLabelColor = TextSage,
+                        focusedTextColor = TextWhite,
+                        unfocusedTextColor = TextWhite,
+                        focusedContainerColor = ForestSurface,
+                        unfocusedContainerColor = ForestSurface
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("name_login_input")
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    BirdAvatarPreset.entries.forEach { preset ->
+                        val isSelected = selectedAvatarId == preset.id
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) ForestElevated else ForestSurface,
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) EmeraldPrimary else ForestOutline
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { selectedAvatarId = preset.id }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                BirdAvatarView(
+                                    avatarId = preset.id,
+                                    avatarBase64 = null,
+                                    size = 30.dp,
+                                    borderColor = if (isSelected) EmeraldPrimary else ForestOutline
+                                )
+                                Text(
+                                    text = preset.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSelected) EmeraldPrimary else TextSage
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (authError != null) {
                     Surface(
                         color = ErrorContainerDark,
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, ErrorCoral.copy(alpha = 0.5f))
+                        border = BorderStroke(1.dp, ErrorCoral.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = authError ?: "",
@@ -229,32 +341,7 @@ fun AuthScreen(
                 }
 
                 Button(
-                    onClick = {
-                        authError = null
-                        isSigningIn = true
-                        onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = credentialManager,
-                            onAuthSuccess = {
-                                isSigningIn = false
-                                onAuthSuccess()
-                            },
-                            onAuthError = { msg ->
-                                isSigningIn = false
-                                authError = msg
-                            },
-                            scope = scope,
-                            onAuthCancelled = { reason ->
-                                isSigningIn = false
-                                authError = if (!reason.isNullOrBlank()) {
-                                    "Google-Anmeldung abgebrochen ($reason). Bitte prüfe, ob ein Google-Konto aktiv ist."
-                                } else {
-                                    "Google-Anmeldung wurde geschlossen. Bitte prüfe, ob ein Google-Konto auf dem Gerät angemeldet ist."
-                                }
-                            }
-                        )
-                    },
-                    enabled = !isCheckingAutoLogin && !isSigningIn,
+                    onClick = { submitName() },
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = EmeraldPrimary,
@@ -263,35 +350,22 @@ fun AuthScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp)
-                        .testTag("google_sign_in_button")
+                        .testTag("name_login_button")
                 ) {
-                    if (isCheckingAutoLogin || isSigningIn) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = ForestDeep,
-                            strokeWidth = 2.5.dp
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = if (isCheckingAutoLogin) "Prüfe Anmeldung..." else "Anmeldung läuft...",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Login,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "Registrieren / Mit Google anmelden",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Login,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Anmelden & losflattern",
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
 
                 Text(
-                    text = "Kostenlos & ohne Werbung · Deine Beobachtungen bleiben dauerhaft synchronisiert",
+                    text = "Kein Passwort & keine E-Mail nötig · Einfach Namen eingeben und direkt starten",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSage,
                     textAlign = TextAlign.Center
