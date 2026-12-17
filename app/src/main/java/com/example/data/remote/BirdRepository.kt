@@ -140,80 +140,76 @@ class BirdRepository(
         }
     }
 
-    fun observeUserAccount(userId: String): Flow<UserAccount?> = flow {
-        _accountLoadingStep.value = "1/4 Prüfe Sitzung..."
-        val uid = requireUserId()
-        check(uid == userId) { "Sitzungs-UID stimmt nicht überein." }
-        val docRef = db.collection("users").document(userId)
+    suspend fun loadInitialUserAccount(userId: String): Result<UserAccount?> {
+        return try {
+            _accountLoadingStep.value = "1/4 Prüfe Google-Sitzung..."
+            val uid = requireUserId()
+            check(uid == userId) { "Sitzungs-UID stimmt nicht überein." }
 
-        var emittedInitial = false
-        try {
+            _accountLoadingStep.value = "1b/4 Initialisiere Datenbank..."
+            val docRef = db.collection("users").document(userId)
+
             _accountLoadingStep.value = "2/4 Prüfe lokalen Speicher..."
-            val cacheSnap = withTimeoutOrNull(CACHE_FETCH_TIMEOUT_MS) {
-                docRef.get(Source.CACHE).await()
-            }
-            if (cacheSnap != null && cacheSnap.exists()) {
-                val cached = cacheSnap.toObject(
-                    UserAccount::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-                if (cached != null) {
-                    emit(cached)
-                    emittedInitial = true
+            val cachedAccount = try {
+                val cacheSnap = withTimeoutOrNull(CACHE_FETCH_TIMEOUT_MS) {
+                    docRef.get(Source.CACHE).await()
                 }
+                if (cacheSnap != null && cacheSnap.exists()) {
+                    cacheSnap.toObject(
+                        UserAccount::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                } else {
+                    null
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // Cache miss or unavailable; proceed to server lookup.
-        }
 
-        if (!emittedInitial) {
+            if (cachedAccount != null) {
+                return Result.success(cachedAccount)
+            }
+
+            _accountLoadingStep.value = "3/4 Frage Cloud-Datenbank (SDK)..."
             try {
-                _accountLoadingStep.value = "2/4 Frage Cloud-Datenbank (SDK)..."
                 val serverSnap = withTimeout(CLOUD_FETCH_TIMEOUT_MS) {
                     docRef.get(Source.SERVER).await()
                 }
-                emit(
+                return Result.success(
                     serverSnap.toObject(
                         UserAccount::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
                 )
-                emittedInitial = true
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
                 Log.w(TAG, "Firestore SDK timed out; falling back to REST for users/$userId", e)
                 if (databaseId.isNotBlank()) {
-                    val rest = fetchUserAccountViaRest(
-                        auth = auth,
-                        databaseId = databaseId,
-                        userId = userId,
-                        onStep = { step -> _accountLoadingStep.value = step }
-                    )
-                    when (rest) {
-                        is RestAccountResult.Found -> {
-                            emit(rest.account)
-                            emittedInitial = true
-                        }
-                        RestAccountResult.NotFound -> {
-                            emit(null)
-                            emittedInitial = true
-                        }
+                    return when (
+                        val rest = fetchUserAccountViaRest(
+                            auth = auth,
+                            databaseId = databaseId,
+                            userId = userId,
+                            onStep = { step -> _accountLoadingStep.value = step }
+                        )
+                    ) {
+                        is RestAccountResult.Found -> Result.success(rest.account)
+                        RestAccountResult.NotFound -> Result.success(null)
                         is RestAccountResult.Error -> {
                             val err = IllegalStateException(rest.message, e)
                             handleFirestoreError(err, OperationType.GET, docRef.path)
-                            throw err
+                            Result.failure(err)
                         }
                     }
-                } else {
-                    val timeoutError = IllegalStateException(
-                        "Zeitüberschreitung beim Laden deines Cloud-Profils. Bitte Internetverbindung prüfen und erneut versuchen.",
-                        e
-                    )
-                    handleFirestoreError(timeoutError, OperationType.GET, docRef.path)
-                    throw timeoutError
                 }
+                val timeoutError = IllegalStateException(
+                    "Zeitüberschreitung beim Laden deines Cloud-Profils. Bitte Internetverbindung prüfen und erneut versuchen.",
+                    e
+                )
+                handleFirestoreError(timeoutError, OperationType.GET, docRef.path)
+                return Result.failure(timeoutError)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -221,34 +217,38 @@ class BirdRepository(
                     .filterIsInstance<FirebaseFirestoreException>()
                     .any { it.code == FirebaseFirestoreException.Code.UNAVAILABLE }
                 if (isUnavailable && databaseId.isNotBlank()) {
-                    val rest = fetchUserAccountViaRest(
-                        auth = auth,
-                        databaseId = databaseId,
-                        userId = userId,
-                        onStep = { step -> _accountLoadingStep.value = step }
-                    )
-                    when (rest) {
-                        is RestAccountResult.Found -> {
-                            emit(rest.account)
-                            emittedInitial = true
-                        }
-                        RestAccountResult.NotFound -> {
-                            emit(null)
-                            emittedInitial = true
-                        }
+                    return when (
+                        val rest = fetchUserAccountViaRest(
+                            auth = auth,
+                            databaseId = databaseId,
+                            userId = userId,
+                            onStep = { step -> _accountLoadingStep.value = step }
+                        )
+                    ) {
+                        is RestAccountResult.Found -> Result.success(rest.account)
+                        RestAccountResult.NotFound -> Result.success(null)
                         is RestAccountResult.Error -> {
                             val err = IllegalStateException(rest.message, e)
                             handleFirestoreError(err, OperationType.GET, docRef.path)
-                            throw err
+                            Result.failure(err)
                         }
                     }
-                } else {
-                    handleFirestoreError(e, OperationType.GET, docRef.path)
-                    throw e
                 }
+                handleFirestoreError(e, OperationType.GET, docRef.path)
+                return Result.failure(e)
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "users/$userId")
+            Result.failure(e)
         }
+    }
 
+    fun observeUserAccountSnapshots(userId: String): Flow<UserAccount?> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Sitzungs-UID stimmt nicht überein." }
+        val docRef = db.collection("users").document(userId)
         emitAll(
             docRef.snapshots()
                 .map { snapshot ->
@@ -265,9 +265,6 @@ class BirdRepository(
                     val exceptionToLog = firestoreError ?: (error as? Exception)
                     if (exceptionToLog != null && auth.currentUser?.uid == uid) {
                         handleFirestoreError(exceptionToLog, OperationType.GET, docRef.path)
-                    }
-                    if (!emittedInitial) {
-                        throw error
                     }
                 }
         )

@@ -18,6 +18,7 @@ import com.example.data.remote.SightingResult
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -59,25 +60,11 @@ class SaalfeldViewModel(
     private val accountReloadTrigger = MutableStateFlow(0)
     val accountLoadingStep: StateFlow<String> = repository.accountLoadingStep
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val accountState: StateFlow<UiState<UserAccount?>> = accountReloadTrigger
-        .flatMapLatest {
-            repository.observeUserAccount(currentUserId)
-                .map<UserAccount?, UiState<UserAccount?>> { UiState.Success(it) }
-                .onStart { emit(UiState.Loading) }
-                .catch { error ->
-                    val firestoreError = unwrapFirestoreError(error)
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val rootError = firestoreError ?: error
-                    Log.w(TAG, "Error observing user account", rootError)
-                    emit(UiState.Error(rootError.message ?: "Konto konnte nicht geladen werden."))
-                }
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000L),
-            initialValue = UiState.Loading
-        )
+    private val _accountState = MutableStateFlow<UiState<UserAccount?>>(UiState.Loading)
+    val accountState: StateFlow<UiState<UserAccount?>> = _accountState.asStateFlow()
+
+    private var accountLoadJob: Job? = null
+    private var accountSnapshotJob: Job? = null
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val myPublicProfileFlow = accountReloadTrigger.flatMapLatest {
@@ -207,9 +194,36 @@ class SaalfeldViewModel(
     val profileError: StateFlow<String?> = _profileError.asStateFlow()
 
     init {
+        loadAccountNow()
         viewModelScope.launch {
             SaalfeldDatabase.ensureCatalogSeeded(appCtx)
             repository.syncProgressFromCloud(currentUserId)
+        }
+    }
+
+    private fun loadAccountNow() {
+        accountLoadJob?.cancel()
+        accountSnapshotJob?.cancel()
+        _accountState.value = UiState.Loading
+        accountLoadJob = viewModelScope.launch {
+            val result = repository.loadInitialUserAccount(currentUserId)
+            result.onSuccess { account ->
+                _accountState.value = UiState.Success(account)
+                accountSnapshotJob = viewModelScope.launch {
+                    repository.observeUserAccountSnapshots(currentUserId).collect { liveAccount ->
+                        if (liveAccount != null) {
+                            _accountState.value = UiState.Success(liveAccount)
+                        }
+                    }
+                }
+            }.onFailure { error ->
+                val firestoreError = unwrapFirestoreError(error)
+                val rootError = firestoreError ?: error
+                Log.w(TAG, "Error loading user account", rootError)
+                _accountState.value = UiState.Error(
+                    rootError.message ?: "Konto konnte nicht geladen werden."
+                )
+            }
         }
     }
 
@@ -235,6 +249,7 @@ class SaalfeldViewModel(
 
     fun retryLoadAccount() {
         accountReloadTrigger.value += 1
+        loadAccountNow()
         viewModelScope.launch {
             repository.syncProgressFromCloud(currentUserId)
         }
@@ -269,6 +284,18 @@ class SaalfeldViewModel(
             )
             _isBusy.value = false
             result.onSuccess {
+                val trimmedUsername = username.trim()
+                _accountState.value = UiState.Success(
+                    UserAccount(
+                        docId = currentUserId,
+                        userId = currentUserId,
+                        username = trimmedUsername,
+                        usernameLower = trimmedUsername.lowercase(),
+                        email = currentUserEmail,
+                        avatarId = avatarId.ifBlank { "kingfisher" },
+                        avatarBase64 = avatarBase64
+                    )
+                )
                 _feedbackMessage.value = "Profil gespeichert!"
                 repository.syncPendingSightings(currentUserId)
                 onSuccess()
