@@ -56,16 +56,18 @@ data class SightingResult(
 )
 
 class BirdRepository(
-    private val db: FirebaseFirestore,
+    dbProvider: () -> FirebaseFirestore,
     private val birdDao: BirdDao,
     val imageResolver: BirdImageResolver,
     private val databaseId: String = "",
     private val auth: FirebaseAuth = Firebase.auth
 ) {
     constructor(context: Context) : this(
-        db = FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        ),
+        dbProvider = {
+            FirebaseFirestore.getInstance(
+                context.applicationContext.getString(R.string.firestore_database_id)
+            )
+        },
         birdDao = SaalfeldDatabase.getInstance(context.applicationContext).birdDao(),
         imageResolver = BirdImageResolver(
             SaalfeldDatabase.getInstance(context.applicationContext).birdDao()
@@ -73,9 +75,11 @@ class BirdRepository(
         databaseId = context.applicationContext.getString(R.string.firestore_database_id)
     )
 
+    private val db: FirebaseFirestore by lazy(LazyThreadSafetyMode.SYNCHRONIZED, dbProvider)
+
     private val syncMutex = Mutex()
 
-    private val _accountLoadingStep = MutableStateFlow("1/4 Prüfe Sitzung...")
+    private val _accountLoadingStep = MutableStateFlow("1/3 Prüfe Google-Sitzung...")
     val accountLoadingStep: StateFlow<String> = _accountLoadingStep.asStateFlow()
 
     private fun requireUserId(): String {
@@ -142,33 +146,9 @@ class BirdRepository(
 
     suspend fun loadInitialUserAccount(userId: String): Result<UserAccount?> {
         return try {
-            _accountLoadingStep.value = "1/4 Prüfe Google-Sitzung..."
+            _accountLoadingStep.value = "1/3 Prüfe Google-Sitzung..."
             val uid = requireUserId()
             check(uid == userId) { "Sitzungs-UID stimmt nicht überein." }
-
-            _accountLoadingStep.value = "1b/4 Initialisiere Datenbank..."
-            val docRef = db.collection("users").document(userId)
-
-            _accountLoadingStep.value = "2/4 Prüfe lokalen Speicher..."
-            val cacheResult = awaitTaskSafely(CACHE_FETCH_TIMEOUT_MS) {
-                docRef.get(Source.CACHE)
-            }
-            val cachedAccount = cacheResult.getOrNull()?.let { cacheSnap ->
-                if (cacheSnap.exists()) {
-                    runCatching {
-                        cacheSnap.toObject(
-                            UserAccount::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        )
-                    }.getOrNull()
-                } else {
-                    null
-                }
-            }
-
-            if (cachedAccount != null) {
-                return Result.success(cachedAccount)
-            }
 
             if (databaseId.isNotBlank()) {
                 when (
@@ -183,7 +163,8 @@ class BirdRepository(
                     RestAccountResult.NotFound -> return Result.success(null)
                     is RestAccountResult.Error -> {
                         Log.w(TAG, "REST load failed (${rest.message}); trying Firestore SDK fallback")
-                        _accountLoadingStep.value = "4b/4 Cloud-Reserveabfrage (SDK)..."
+                        _accountLoadingStep.value = "3b/3 Cloud-Reserveabfrage (SDK)..."
+                        val docRef = db.collection("users").document(userId)
                         val sdkFallback = awaitTaskSafely(CLOUD_FETCH_TIMEOUT_MS) {
                             docRef.get(Source.SERVER)
                         }
@@ -202,7 +183,8 @@ class BirdRepository(
                 }
             }
 
-            _accountLoadingStep.value = "3/4 Frage Cloud-Datenbank (SDK)..."
+            _accountLoadingStep.value = "2/3 Frage Cloud-Datenbank (SDK)..."
+            val docRef = db.collection("users").document(userId)
             val sdkResult = awaitTaskSafely(CLOUD_FETCH_TIMEOUT_MS) {
                 docRef.get(Source.SERVER)
             }
@@ -508,7 +490,7 @@ class BirdRepository(
             val uid = requireUserId()
             check(uid == userId) { "Nicht autorisiert." }
 
-            withTimeout(8_000L) {
+            withTimeout(4_000L) {
                 // Prüfe ob Benutzername schon von jemand anderem vergeben ist
                 val existingProfiles = db.collection("publicProfiles")
                     .whereEqualTo("publicProfile", true)
@@ -627,10 +609,8 @@ class BirdRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val isUnavailable = generateSequence(e as Throwable) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .any { it.code == FirebaseFirestoreException.Code.UNAVAILABLE }
-            if (isUnavailable && databaseId.isNotBlank()) {
+            val isValidation = e is IllegalStateException && e.message?.contains("bereits vergeben") == true
+            if (!isValidation && databaseId.isNotBlank()) {
                 val restResult = saveProfileViaRest(
                     auth = auth,
                     databaseId = databaseId,

@@ -210,7 +210,7 @@ class SaalfeldViewModel(
         accountSnapshotJob?.cancel()
         _accountState.value = UiState.Loading
         accountWatchdogJob = viewModelScope.launch {
-            delay(18_000L)
+            delay(12_000L)
             if (_accountState.value is UiState.Loading) {
                 _accountState.value = UiState.Error(
                     "Zeitüberschreitung bei Schritt „${repository.accountLoadingStep.value}“. Bitte Internetverbindung prüfen und erneut versuchen."

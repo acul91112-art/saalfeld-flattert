@@ -404,6 +404,11 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSage
                         )
+                        Text(
+                            text = "Version 1.0.5",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSage.copy(alpha = 0.55f)
+                        )
                         if (elapsedSeconds >= 2) {
                             Text(
                                 text = "Verbinde mit Cloud-Datenbank... ($elapsedSeconds s)",
@@ -417,12 +422,24 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
                                 color = TextSage.copy(alpha = 0.7f),
                                 textAlign = TextAlign.Center
                             )
-                            OutlinedButton(
-                                onClick = { signOutUser(credentialManager, scope) },
-                                border = BorderStroke(1.dp, ForestOutline),
-                                modifier = Modifier.height(48.dp)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Abmelden", color = TextSage)
+                                OutlinedButton(
+                                    onClick = { saalfeldViewModel.retryLoadAccount() },
+                                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.6f)),
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text("Erneut laden", color = EmeraldPrimary)
+                                }
+                                OutlinedButton(
+                                    onClick = { signOutUser(credentialManager, scope) },
+                                    border = BorderStroke(1.dp, ForestOutline),
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text("Abmelden", color = TextSage)
+                                }
                             }
                         }
                     }

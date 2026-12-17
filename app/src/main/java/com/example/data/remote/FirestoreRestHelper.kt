@@ -129,7 +129,7 @@ internal suspend fun fetchUserAccountViaRest(
             ?.takeIf { it.isNotBlank() }
             ?: return RestAccountResult.Error("Firebase Project-ID fehlt.")
 
-        onStep("3/4 Hole Anmelde-Token...")
+        onStep("2/3 Hole Anmelde-Token...")
         val tokenResult = awaitTaskSafely(4_000L) { user.getIdToken(false) }
         val idToken = tokenResult.fold(
             onSuccess = { it.token },
@@ -149,7 +149,7 @@ internal suspend fun fetchUserAccountViaRest(
         val endpoint =
             "https://firestore.googleapis.com/v1/projects/$encProject/databases/$encDb/documents/users/$encUid"
 
-        onStep("4/4 Direkte Cloud-Abfrage (HTTPS)...")
+        onStep("3/3 Direkte Cloud-Abfrage (HTTPS)...")
         val (code, body) = try {
             executeHttpWithHardTimeout(5_500L) { registerConn ->
                 val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
