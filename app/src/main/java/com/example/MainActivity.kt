@@ -391,10 +391,12 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
 
     when (val accState = accountState) {
         UiState.Loading -> {
-            var showSlowHint by remember(uid) { mutableStateOf(false) }
+            var elapsedSeconds by remember(uid) { mutableStateOf(0) }
             LaunchedEffect(uid) {
-                delay(4000L)
-                showSlowHint = true
+                while (true) {
+                    delay(1000L)
+                    elapsedSeconds += 1
+                }
             }
             ForestBackdrop {
                 Box(
@@ -414,11 +416,11 @@ private fun AuthenticatedAppShell(user: FirebaseUser) {
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSage
                         )
-                        if (showSlowHint) {
+                        if (elapsedSeconds >= 2) {
                             Text(
-                                text = "Verbindung zur Cloud-Datenbank dauert etwas länger...",
+                                text = "Verbinde mit Cloud-Datenbank... ($elapsedSeconds s)",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = TextSage.copy(alpha = 0.8f),
+                                color = TextSage.copy(alpha = 0.85f),
                                 textAlign = TextAlign.Center
                             )
                             OutlinedButton(

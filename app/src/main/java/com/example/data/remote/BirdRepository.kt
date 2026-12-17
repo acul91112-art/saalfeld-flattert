@@ -39,6 +39,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.UUID
 
@@ -55,6 +56,7 @@ class BirdRepository(
     private val db: FirebaseFirestore,
     private val birdDao: BirdDao,
     val imageResolver: BirdImageResolver,
+    private val databaseId: String = "",
     private val auth: FirebaseAuth = Firebase.auth
 ) {
     constructor(context: Context) : this(
@@ -64,7 +66,8 @@ class BirdRepository(
         birdDao = SaalfeldDatabase.getInstance(context.applicationContext).birdDao(),
         imageResolver = BirdImageResolver(
             SaalfeldDatabase.getInstance(context.applicationContext).birdDao()
-        )
+        ),
+        databaseId = context.applicationContext.getString(R.string.firestore_database_id)
     )
 
     private val syncMutex = Mutex()
@@ -138,8 +141,10 @@ class BirdRepository(
 
         var emittedInitial = false
         try {
-            val cacheSnap = docRef.get(Source.CACHE).await()
-            if (cacheSnap.exists()) {
+            val cacheSnap = withTimeoutOrNull(CACHE_FETCH_TIMEOUT_MS) {
+                docRef.get(Source.CACHE).await()
+            }
+            if (cacheSnap != null && cacheSnap.exists()) {
                 val cached = cacheSnap.toObject(
                     UserAccount::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -169,17 +174,57 @@ class BirdRepository(
                 emittedInitial = true
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
-                val timeoutError = IllegalStateException(
-                    "Zeitüberschreitung beim Laden deines Cloud-Profils (12 s). Bitte Internetverbindung prüfen und erneut versuchen.",
-                    e
-                )
-                handleFirestoreError(timeoutError, OperationType.GET, docRef.path)
-                throw timeoutError
+                Log.w(TAG, "Firestore SDK timed out; falling back to REST for users/$userId", e)
+                if (databaseId.isNotBlank()) {
+                    when (val rest = fetchUserAccountViaRest(auth, databaseId, userId)) {
+                        is RestAccountResult.Found -> {
+                            emit(rest.account)
+                            emittedInitial = true
+                        }
+                        RestAccountResult.NotFound -> {
+                            emit(null)
+                            emittedInitial = true
+                        }
+                        is RestAccountResult.Error -> {
+                            val err = IllegalStateException(rest.message, e)
+                            handleFirestoreError(err, OperationType.GET, docRef.path)
+                            throw err
+                        }
+                    }
+                } else {
+                    val timeoutError = IllegalStateException(
+                        "Zeitüberschreitung beim Laden deines Cloud-Profils. Bitte Internetverbindung prüfen und erneut versuchen.",
+                        e
+                    )
+                    handleFirestoreError(timeoutError, OperationType.GET, docRef.path)
+                    throw timeoutError
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                handleFirestoreError(e, OperationType.GET, docRef.path)
-                throw e
+                val isUnavailable = generateSequence(e as Throwable) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .any { it.code == FirebaseFirestoreException.Code.UNAVAILABLE }
+                if (isUnavailable && databaseId.isNotBlank()) {
+                    when (val rest = fetchUserAccountViaRest(auth, databaseId, userId)) {
+                        is RestAccountResult.Found -> {
+                            emit(rest.account)
+                            emittedInitial = true
+                        }
+                        RestAccountResult.NotFound -> {
+                            emit(null)
+                            emittedInitial = true
+                        }
+                        is RestAccountResult.Error -> {
+                            val err = IllegalStateException(rest.message, e)
+                            handleFirestoreError(err, OperationType.GET, docRef.path)
+                            throw err
+                        }
+                    }
+                } else {
+                    handleFirestoreError(e, OperationType.GET, docRef.path)
+                    throw e
+                }
             }
         }
 
@@ -214,8 +259,10 @@ class BirdRepository(
 
         var emittedInitial = false
         try {
-            val cacheSnap = docRef.get(Source.CACHE).await()
-            if (cacheSnap.exists()) {
+            val cacheSnap = withTimeoutOrNull(CACHE_FETCH_TIMEOUT_MS) {
+                docRef.get(Source.CACHE).await()
+            }
+            if (cacheSnap != null && cacheSnap.exists()) {
                 emit(
                     cacheSnap.toObject(
                         PublicBirdProfile::class.java,
@@ -283,8 +330,10 @@ class BirdRepository(
 
         var emittedInitial = false
         try {
-            val cacheSnap = query.get(Source.CACHE).await()
-            if (!cacheSnap.isEmpty) {
+            val cacheSnap = withTimeoutOrNull(CACHE_FETCH_TIMEOUT_MS) {
+                query.get(Source.CACHE).await()
+            }
+            if (cacheSnap != null && !cacheSnap.isEmpty) {
                 emit(
                     cacheSnap.toObjects(
                         PublicBirdProfile::class.java,
@@ -358,8 +407,10 @@ class BirdRepository(
 
         var emittedInitial = false
         try {
-            val cacheSnap = collectionRef.get(Source.CACHE).await()
-            if (!cacheSnap.isEmpty) {
+            val cacheSnap = withTimeoutOrNull(CACHE_FETCH_TIMEOUT_MS) {
+                collectionRef.get(Source.CACHE).await()
+            }
+            if (cacheSnap != null && !cacheSnap.isEmpty) {
                 emit(
                     cacheSnap.toObjects(
                         FriendLinkDoc::class.java,
@@ -540,6 +591,22 @@ class BirdRepository(
             Result.success(Unit)
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
+            if (databaseId.isNotBlank()) {
+                val restResult = saveProfileViaRest(
+                    auth = auth,
+                    databaseId = databaseId,
+                    userId = userId,
+                    email = email.take(160),
+                    username = username,
+                    usernameLower = usernameLower,
+                    avatarId = avatarId.ifBlank { "kingfisher" }.take(40),
+                    avatarBase64 = avatarBase64,
+                    weekKey = PeriodKeys.currentWeekKey(),
+                    monthKey = PeriodKeys.currentMonthKey(),
+                    yearKey = PeriodKeys.currentYearKey()
+                )
+                if (restResult.isSuccess) return restResult
+            }
             val timeoutErr = IllegalStateException(
                 "Zeitüberschreitung beim Speichern des Profils. Bitte Internetverbindung prüfen."
             )
@@ -881,6 +948,7 @@ class BirdRepository(
 
     companion object {
         private const val TAG = "BirdRepository"
-        private const val CLOUD_FETCH_TIMEOUT_MS = 12_000L
+        private const val CACHE_FETCH_TIMEOUT_MS = 1_500L
+        private const val CLOUD_FETCH_TIMEOUT_MS = 6_000L
     }
 }
