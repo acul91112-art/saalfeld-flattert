@@ -361,17 +361,9 @@ fun SightingsHistoryScreen(
     if (showCreateSpeciesPicker) {
         var speciesQuery by remember { mutableStateOf("") }
         val filteredSpecies = remember(allBirds, speciesQuery) {
-            val q = speciesQuery.trim().lowercase()
-            val list = if (q.isEmpty()) {
-                allBirds.map { it.species }
-            } else {
-                allBirds.map { it.species }.filter {
-                    it.germanName.lowercase().contains(q) ||
-                        it.scientificName.lowercase().contains(q) ||
-                        it.family.lowercase().contains(q)
-                }
-            }
-            list.take(60)
+            allBirds.map { it.species }
+                .filter { com.example.ui.viewmodel.matchesBirdQuery(it, speciesQuery) }
+                .take(80)
         }
         AlertDialog(
             onDismissRequest = { showCreateSpeciesPicker = false },

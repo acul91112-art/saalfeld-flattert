@@ -77,6 +77,9 @@ import com.example.ui.theme.TextWhite
 import com.example.ui.viewmodel.StatsSummary
 import java.util.Locale
 
+import com.example.ui.theme.ForestDeep
+import com.example.ui.theme.rarityColor
+
 @Composable
 fun StatsLevelScreen(
     stats: PersonalStats,
@@ -84,6 +87,8 @@ fun StatsLevelScreen(
     levelProgress: LevelProgress,
     badges: List<BadgeProgress>,
     challenges: List<ChallengeProgress>,
+    speciesCountPerRarityInCatalog: Map<Int, Int> = emptyMap(),
+    onOpenRarityTier: ((Int) -> Unit)? = null,
     onOpenSpeciesDetail: (BirdWithProgress) -> Unit,
     onBack: () -> Unit
 ) {
@@ -376,6 +381,74 @@ fun StatsLevelScreen(
                                             text = label,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = TextSage
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Seltenheits-Tabelle (antippbar zum Filtern im Album)
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = ForestSurface),
+                        border = BorderStroke(1.dp, ForestOutline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Seltenheits-Übersicht",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextWhite
+                            )
+                            (1..5).forEach { rarity ->
+                                val discoveredInTier = stats.speciesByRarity[rarity] ?: 0
+                                val birdsInTier = stats.birdsByRarity[rarity] ?: 0
+                                val catalogTotal = (speciesCountPerRarityInCatalog[rarity] ?: 1).coerceAtLeast(1)
+                                val frac = (discoveredInTier.toFloat() / catalogTotal.toFloat()).coerceIn(0f, 1f)
+                                val color = rarityColor(rarity)
+
+                                Surface(
+                                    color = ForestElevated,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, if (discoveredInTier > 0) color.copy(alpha = 0.45f) else ForestOutline),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .let { m ->
+                                            if (onOpenRarityTier != null) m.clickable { onOpenRarityTier(rarity) } else m
+                                        }
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            RarityBadge(rarity = rarity, compact = true)
+                                            Text(
+                                                text = "$discoveredInTier / $catalogTotal Arten · $birdsInTier Vögel",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = TextWhite,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                        LinearProgressIndicator(
+                                            progress = { frac },
+                                            color = color,
+                                            trackColor = ForestDeep,
+                                            strokeCap = StrokeCap.Round,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(6.dp)
+                                                .clip(RoundedCornerShape(50))
                                         )
                                     }
                                 }

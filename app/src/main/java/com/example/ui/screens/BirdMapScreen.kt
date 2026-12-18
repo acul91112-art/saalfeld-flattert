@@ -83,30 +83,56 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntSize
+import com.example.data.model.BirdSpecies
+import com.example.ui.components.MapLocationPickerDialog
+import com.example.ui.components.SightingDraftResult
+import com.example.ui.components.SightingEditorDialog
+import com.example.ui.viewmodel.matchesBirdQuery
+
 @Composable
 fun BirdMapScreen(
     currentUserId: String,
     mapSightings: List<SightingEntry>,
+    unmappedSightings: List<SightingEntry> = emptyList(),
     allBirds: List<BirdWithProgress>,
     profiles: List<PublicBirdProfile>,
     shareLocationEnabled: Boolean,
     onToggleShareLocation: (Boolean) -> Unit,
     onOpenSpeciesDetail: (BirdWithProgress) -> Unit,
+    onCreateSighting: ((BirdSpecies, SightingDraftResult) -> Unit)? = null,
+    onUpdateSighting: ((String, SightingDraftResult) -> Unit)? = null,
+    onDeleteSighting: ((String) -> Unit)? = null,
     contentPadding: PaddingValues
 ) {
     var speciesFilter by remember { mutableStateOf(TextFieldValue("")) }
     var onlyMine by remember { mutableStateOf(false) }
     var selectedRarity by remember { mutableStateOf<Int?>(null) }
     var selectedPinId by remember { mutableStateOf<String?>(null) }
+    var tappedLatLon by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var canvasSize by remember { mutableStateOf(IntSize(600, 340)) }
+
+    var showCreateSpeciesPicker by remember { mutableStateOf(false) }
+    var creatingForSpecies by remember { mutableStateOf<BirdSpecies?>(null) }
+    var editingSighting by remember { mutableStateOf<Pair<SightingEntry, BirdSpecies>?>(null) }
+    var placingUnmappedSighting by remember { mutableStateOf<SightingEntry?>(null) }
 
     val birdsById = remember(allBirds) { allBirds.associateBy { it.species.id } }
     val profileById = remember(profiles) { profiles.associateBy { it.userId } }
     val dateFmt = remember { SimpleDateFormat("dd.MM.yyyy · HH:mm", Locale.GERMANY) }
 
     val pins = remember(mapSightings, birdsById, profileById, speciesFilter.text, onlyMine, selectedRarity, currentUserId) {
-        val q = speciesFilter.text.trim().lowercase()
         mapSightings.mapNotNull { entry ->
             val lat = entry.latitude ?: return@mapNotNull null
             val lon = entry.longitude ?: return@mapNotNull null
@@ -115,7 +141,7 @@ fun BirdMapScreen(
 
             val bird = birdsById[entry.speciesId]?.species ?: return@mapNotNull null
             if (selectedRarity != null && bird.rarity != selectedRarity) return@mapNotNull null
-            if (q.isNotEmpty() && !bird.germanName.lowercase().contains(q) && !bird.family.lowercase().contains(q)) {
+            if (!matchesBirdQuery(bird, speciesFilter.text)) {
                 return@mapNotNull null
             }
 
@@ -154,17 +180,35 @@ fun BirdMapScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Saalfeld Naturkarte",
                         style = MaterialTheme.typography.headlineMedium,
                         color = TextWhite
                     )
                     Text(
-                        text = "${pins.size} Fundort(e) im Saale- & Thüringer-Wald-Gebiet",
+                        text = "${pins.size} Fundort(e) · Karte antippen zum Setzen",
                         style = MaterialTheme.typography.bodySmall,
                         color = EmeraldPrimary
                     )
+                }
+                if (onCreateSighting != null && allBirds.isNotEmpty()) {
+                    Button(
+                        onClick = { showCreateSpeciesPicker = true },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EmeraldPrimary,
+                            contentColor = ForestDeep
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("map_add_sighting_button")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Fundort", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
 
@@ -300,12 +344,15 @@ fun BirdMapScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(Unit) {
+                        .onSizeChanged { canvasSize = it }
+                        .pointerInput(zoom) {
                             detectDragGestures { change, dragAmount ->
                                 change.consume()
+                                val maxPanX = (size.width * 0.48f * zoom).coerceAtLeast(180f)
+                                val maxPanY = (size.height * 0.48f * zoom).coerceAtLeast(140f)
                                 panOffset = Offset(
-                                    x = (panOffset.x + dragAmount.x).coerceIn(-260f, 260f),
-                                    y = (panOffset.y + dragAmount.y).coerceIn(-220f, 220f)
+                                    x = (panOffset.x + dragAmount.x).coerceIn(-maxPanX, maxPanX),
+                                    y = (panOffset.y + dragAmount.y).coerceIn(-maxPanY, maxPanY)
                                 )
                             }
                         }
@@ -313,10 +360,17 @@ fun BirdMapScreen(
                     ThuringiaMapCanvas(
                         pins = pins,
                         selectedPinId = selectedPinId,
-                        pickedLatLon = null,
+                        pickedLatLon = tappedLatLon,
                         zoom = zoom,
                         panOffset = panOffset,
-                        onPinTap = { pin -> selectedPinId = pin.id },
+                        onMapTapLatLon = if (onCreateSighting != null) { lat, lon ->
+                            selectedPinId = null
+                            tappedLatLon = lat to lon
+                        } else null,
+                        onPinTap = { pin ->
+                            tappedLatLon = null
+                            selectedPinId = pin.id
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
 
@@ -384,10 +438,59 @@ fun BirdMapScreen(
                 }
             }
 
+            // Leiste nach Tippen auf einen freien Kartenpunkt
+            tappedLatLon?.let { (lat, lon) ->
+                val spotLabel = remember(lat, lon) { ThuringiaGeo.nearestLandmarkLabel(lat, lon) }
+                Surface(
+                    color = ForestElevated,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, CrownGold.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = spotLabel,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = CrownGold
+                            )
+                            Text(
+                                text = String.format(Locale.US, "%.4f, %.4f", lat, lon),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSage
+                            )
+                        }
+                        if (onCreateSighting != null) {
+                            Button(
+                                onClick = { showCreateSpeciesPicker = true },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = EmeraldPrimary,
+                                    contentColor = ForestDeep
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text("Hier eintragen", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        IconButton(onClick = { tappedLatLon = null }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Auswahl löschen", tint = TextSage)
+                        }
+                    }
+                }
+            }
+
             // Ausgewählter Fundort-Steckbrief
             selectedSighting?.let { sighting ->
                 val birdItem = birdsById[sighting.speciesId]
-                val owner = if (sighting.userId == currentUserId) "Deine Sichtung"
+                val isMine = sighting.userId == currentUserId
+                val owner = if (isMine) "Deine Sichtung"
                 else "Freigabe von ${profileById[sighting.userId]?.username ?: "Freund"}"
 
                 Card(
@@ -424,18 +527,93 @@ fun BirdMapScreen(
                                 color = TextSage
                             )
                         }
-                        if (birdItem != null) {
-                            Button(
-                                onClick = { onOpenSpeciesDetail(birdItem) },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = EmeraldPrimary,
-                                    contentColor = ForestDeep
-                                ),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (birdItem != null) {
+                                Button(
+                                    onClick = { onOpenSpeciesDetail(birdItem) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = EmeraldPrimary,
+                                        contentColor = ForestDeep
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                ) {
+                                    Text("Steckbrief", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            if (isMine && birdItem != null && onUpdateSighting != null) {
+                                OutlinedButton(
+                                    onClick = { editingSighting = sighting to birdItem.species },
+                                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.7f)),
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Bearbeiten", color = EmeraldPrimary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Sichtungen ohne Kartenpunkt direkt zuordnen
+            if (unmappedSightings.isNotEmpty() && onUpdateSighting != null) {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = ForestSurface),
+                    border = BorderStroke(1.dp, CrownGold.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Noch ohne Kartenpunkt (${unmappedSightings.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = CrownGold
+                        )
+                        Text(
+                            text = "Diese Beobachtungen wurden über „+“ oder Fotos gespeichert. Tippe eine Zeile an, um sie auf der Karte zu platzieren.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSage
+                        )
+                        unmappedSightings.take(8).forEach { entry ->
+                            val species = birdsById[entry.speciesId]?.species
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(ForestElevated)
+                                    .clickable { placingUnmappedSighting = entry }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Steckbrief öffnen", fontWeight = FontWeight.Bold)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = CrownGold, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "${entry.count}× ${species?.germanName ?: entry.speciesId}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextWhite
+                                    )
+                                }
+                                Text(
+                                    text = "Verorten",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = EmeraldPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
@@ -458,7 +636,7 @@ fun BirdMapScreen(
                         style = MaterialTheme.typography.titleSmall,
                         color = TextWhite
                     )
-                    ThuringiaGeo.landmarks.take(5).forEach { lm ->
+                    ThuringiaGeo.landmarks.forEach { lm ->
                         val countAtSpot = pins.count {
                             val dLat = it.lat - lm.lat
                             val dLon = it.lon - lm.lon
@@ -471,9 +649,15 @@ fun BirdMapScreen(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(ForestElevated)
                                 .clickable {
-                                    zoom = 1.55f
+                                    val targetZoom = 1.65f
+                                    zoom = targetZoom
                                     val (nx, ny) = com.example.ui.components.MapProjection.latLonToNormalized(lm.lat, lm.lon)
-                                    panOffset = Offset((0.5f - nx) * 320f, (0.5f - ny) * 240f)
+                                    val w = canvasSize.width.toFloat().coerceAtLeast(1f)
+                                    val h = canvasSize.height.toFloat().coerceAtLeast(1f)
+                                    panOffset = Offset(
+                                        x = (0.5f - nx) * w * targetZoom,
+                                        y = (0.5f - ny) * h * targetZoom
+                                    )
                                 }
                                 .padding(horizontal = 12.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -490,5 +674,144 @@ fun BirdMapScreen(
                 }
             }
         }
+    }
+
+    if (showCreateSpeciesPicker) {
+        var pickerQuery by remember { mutableStateOf("") }
+        val filteredSpecies = remember(allBirds, pickerQuery) {
+            allBirds.map { it.species }
+                .filter { matchesBirdQuery(it, pickerQuery) }
+                .take(80)
+        }
+        AlertDialog(
+            onDismissRequest = { showCreateSpeciesPicker = false },
+            containerColor = ForestSurface,
+            title = { Text("Vogelart für Fundort wählen", color = TextWhite) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = pickerQuery,
+                        onValueChange = { pickerQuery = it },
+                        placeholder = { Text("Art suchen...") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = EmeraldPrimary) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = EmeraldPrimary,
+                            unfocusedBorderColor = ForestOutline,
+                            focusedTextColor = TextWhite,
+                            unfocusedTextColor = TextWhite
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 300.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(filteredSpecies, key = { it.id }) { sp ->
+                            Surface(
+                                color = ForestElevated,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, ForestOutline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        showCreateSpeciesPicker = false
+                                        creatingForSpecies = sp
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(sp.germanName, style = MaterialTheme.typography.titleSmall, color = TextWhite)
+                                        Text(sp.family, style = MaterialTheme.typography.bodySmall, color = TextSage)
+                                    }
+                                    RarityBadge(rarity = sp.rarity, compact = true)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCreateSpeciesPicker = false }) {
+                    Text("Abbrechen", color = TextSage)
+                }
+            }
+        )
+    }
+
+    creatingForSpecies?.let { sp ->
+        val latLon = tappedLatLon ?: (ThuringiaGeo.DEFAULT_LAT to ThuringiaGeo.DEFAULT_LON)
+        SightingEditorDialog(
+            species = sp,
+            isEditing = false,
+            initialLat = latLon.first,
+            initialLon = latLon.second,
+            initialLocationLabel = ThuringiaGeo.nearestLandmarkLabel(latLon.first, latLon.second),
+            onDismiss = { creatingForSpecies = null },
+            onSave = { draft ->
+                creatingForSpecies = null
+                tappedLatLon = null
+                onCreateSighting?.invoke(sp, draft)
+            }
+        )
+    }
+
+    editingSighting?.let { (entry, species) ->
+        SightingEditorDialog(
+            species = species,
+            isEditing = true,
+            initialCount = entry.count,
+            initialObservedAtMillis = entry.observedAtMillis,
+            initialLat = entry.latitude,
+            initialLon = entry.longitude,
+            initialLocationLabel = entry.locationLabel,
+            initialNote = entry.note,
+            onDismiss = { editingSighting = null },
+            onSave = { draft ->
+                editingSighting = null
+                onUpdateSighting?.invoke(entry.id, draft)
+            },
+            onDelete = {
+                editingSighting = null
+                selectedPinId = null
+                onDeleteSighting?.invoke(entry.id)
+            }
+        )
+    }
+
+    placingUnmappedSighting?.let { entry ->
+        val initLatLon = tappedLatLon ?: (ThuringiaGeo.DEFAULT_LAT to ThuringiaGeo.DEFAULT_LON)
+        MapLocationPickerDialog(
+            initialLat = initLatLon.first,
+            initialLon = initLatLon.second,
+            onDismiss = { placingUnmappedSighting = null },
+            onClearLocation = { placingUnmappedSighting = null },
+            onConfirmLocation = { lat, lon, label ->
+                placingUnmappedSighting = null
+                tappedLatLon = null
+                onUpdateSighting?.invoke(
+                    entry.id,
+                    SightingDraftResult(
+                        count = entry.count,
+                        observedAtMillis = entry.observedAtMillis,
+                        latitude = lat,
+                        longitude = lon,
+                        locationLabel = label,
+                        note = entry.note
+                    )
+                )
+            }
+        )
     }
 }

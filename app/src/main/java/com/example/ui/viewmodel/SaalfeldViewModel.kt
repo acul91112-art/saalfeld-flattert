@@ -23,17 +23,59 @@ import com.example.data.model.TimeWindows
 import com.example.data.model.UserAccount
 import com.example.data.remote.BirdRepository
 import com.example.data.remote.SightingResult
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+
+private val DIACRITIC_REGEX = Regex("\\p{InCombiningDiacriticalMarks}+")
+
+fun normalizeGermanSearch(input: String): String {
+    val lower = input.trim().lowercase(Locale.GERMANY)
+        .replace("ä", "ae")
+        .replace("ö", "oe")
+        .replace("ü", "ue")
+        .replace("ß", "ss")
+    return Normalizer.normalize(lower, Normalizer.Form.NFD)
+        .replace(DIACRITIC_REGEX, "")
+}
+
+private fun stripDiacriticsOnly(input: String): String {
+    val lower = input.trim().lowercase(Locale.GERMANY).replace("ß", "ss")
+    return Normalizer.normalize(lower, Normalizer.Form.NFD)
+        .replace(DIACRITIC_REGEX, "")
+}
+
+fun matchesBirdQuery(species: BirdSpecies, rawQuery: String): Boolean {
+    val trimmed = rawQuery.trim()
+    if (trimmed.isEmpty()) return true
+    val tokens = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (tokens.isEmpty()) return true
+
+    val haystackRaw = "${species.germanName} ${species.scientificName} ${species.family} ${species.habitat}".lowercase(Locale.GERMANY)
+    val haystackFolded = normalizeGermanSearch(haystackRaw)
+    val haystackPlain = stripDiacriticsOnly(haystackRaw)
+
+    return tokens.all { token ->
+        val rawTok = token.lowercase(Locale.GERMANY)
+        val foldedTok = normalizeGermanSearch(token)
+        val plainTok = stripDiacriticsOnly(token)
+        haystackRaw.contains(rawTok) ||
+            haystackFolded.contains(foldedTok) ||
+            haystackPlain.contains(plainTok)
+    }
+}
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -136,6 +178,14 @@ class SaalfeldViewModel(
         )
 
     val sharedMapSightings: StateFlow<List<SightingEntry>> = repository.observeSharedMapSightings(currentUserId)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
+    val unmappedUserSightings: StateFlow<List<SightingEntry>> = userSightings
+        .map { list -> list.filter { it.latitude == null || it.longitude == null } }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000L),
@@ -340,13 +390,8 @@ class SaalfeldViewModel(
         _selectedFamily,
         _discoveryFilter
     ) { birds, query, rarity, family, filter ->
-        val q = query.trim().lowercase()
         birds.filter { item ->
-            val matchesQuery = q.isEmpty() ||
-                item.species.germanName.lowercase().contains(q) ||
-                item.species.scientificName.lowercase().contains(q) ||
-                item.species.family.lowercase().contains(q) ||
-                item.species.habitat.lowercase().contains(q)
+            val matchesQuery = matchesBirdQuery(item.species, query)
             val matchesRarity = rarity == null || item.species.rarity == rarity
             val matchesFamily = family == null || item.species.family == family
             val matchesDiscovery = when (filter) {
@@ -365,8 +410,11 @@ class SaalfeldViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
-    private val _feedbackMessage = MutableStateFlow<String?>(null)
-    val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
+    private val _registerFilterResetKey = MutableStateFlow(0)
+    val registerFilterResetKey: StateFlow<Int> = _registerFilterResetKey.asStateFlow()
+
+    private val _feedbackEvents = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val feedbackEvents: SharedFlow<String> = _feedbackEvents.asSharedFlow()
 
     private val _profileError = MutableStateFlow<String?>(null)
     val profileError: StateFlow<String?> = _profileError.asStateFlow()
@@ -394,15 +442,32 @@ class SaalfeldViewModel(
         _discoveryFilter.value = filter
     }
 
+    fun openDiscoveredBirds() {
+        _searchQuery.value = ""
+        _selectedRarity.value = null
+        _selectedFamily.value = null
+        _discoveryFilter.value = DiscoveryFilter.DISCOVERED
+        _registerFilterResetKey.value += 1
+    }
+
+    fun openRarityTier(rarity: Int) {
+        _searchQuery.value = ""
+        _selectedFamily.value = null
+        _discoveryFilter.value = DiscoveryFilter.ALL
+        _selectedRarity.value = rarity
+        _registerFilterResetKey.value += 1
+    }
+
     fun resetRegisterFilters() {
         _searchQuery.value = ""
         _selectedRarity.value = null
         _selectedFamily.value = null
         _discoveryFilter.value = DiscoveryFilter.ALL
+        _registerFilterResetKey.value += 1
     }
 
-    fun clearFeedback() {
-        _feedbackMessage.value = null
+    private fun emitFeedback(message: String) {
+        _feedbackEvents.tryEmit(message)
     }
 
     fun clearProfileError() {
@@ -437,7 +502,7 @@ class SaalfeldViewModel(
             )
             _isBusy.value = false
             result.onSuccess {
-                _feedbackMessage.value = "Profil gespeichert!"
+                emitFeedback("Profil gespeichert!")
                 onSuccess()
             }.onFailure { err ->
                 _profileError.value = err.localizedMessage ?: "Profil konnte nicht gespeichert werden."
@@ -475,12 +540,13 @@ class SaalfeldViewModel(
             _isBusy.value = false
             result.onSuccess { outcome ->
                 val discoveryNote = if (outcome.isFirstDiscovery) " · Neue Art entdeckt!" else ""
-                _feedbackMessage.value =
+                emitFeedback(
                     "${outcome.addedCount}× ${species.germanName} (+${outcome.xpEarned} XP)$discoveryNote"
+                )
                 onComplete(outcome)
             }.onFailure { err ->
                 val msg = err.localizedMessage ?: "Beobachtung konnte nicht gespeichert werden."
-                _feedbackMessage.value = msg
+                emitFeedback(msg)
                 onError(msg)
             }
         }
@@ -507,20 +573,20 @@ class SaalfeldViewModel(
             newNote = newNote
         )
         result.onSuccess {
-            _feedbackMessage.value = "Beobachtung aktualisiert."
+            emitFeedback("Beobachtung aktualisiert.")
             onSuccess()
         }.onFailure { err ->
-            _feedbackMessage.value = err.localizedMessage ?: "Beobachtung konnte nicht aktualisiert werden."
+            emitFeedback(err.localizedMessage ?: "Beobachtung konnte nicht aktualisiert werden.")
         }
     }
 
     fun deleteSighting(sightingId: String, onSuccess: () -> Unit = {}) {
         val result = repository.deleteSighting(currentUserId, sightingId)
         result.onSuccess {
-            _feedbackMessage.value = "Beobachtung gelöscht."
+            emitFeedback("Beobachtung gelöscht.")
             onSuccess()
         }.onFailure { err ->
-            _feedbackMessage.value = err.localizedMessage ?: "Beobachtung konnte nicht gelöscht werden."
+            emitFeedback(err.localizedMessage ?: "Beobachtung konnte nicht gelöscht werden.")
         }
     }
 
@@ -544,12 +610,12 @@ class SaalfeldViewModel(
             result.onSuccess { photo ->
                 if (showFeedback) {
                     val label = species?.germanName ?: "Ohne Artzuordnung"
-                    _feedbackMessage.value = "Foto gespeichert ($label)."
+                    emitFeedback("Foto gespeichert ($label).")
                 }
                 onSaved(photo)
             }.onFailure { err ->
                 val msg = err.localizedMessage ?: "Foto konnte nicht gespeichert werden."
-                _feedbackMessage.value = msg
+                emitFeedback(msg)
                 onError(msg)
             }
         }
@@ -558,56 +624,58 @@ class SaalfeldViewModel(
     fun assignPhotoToSpecies(photoId: String, species: BirdSpecies?, caption: String? = null) {
         repository.assignPhotoToSpecies(currentUserId, photoId, species?.id, caption)
         val label = species?.germanName ?: "Ohne Zuordnung"
-        _feedbackMessage.value = "Foto zugeordnet: $label"
+        emitFeedback("Foto zugeordnet: $label")
     }
 
     fun deletePhoto(photoId: String) {
         val result = repository.deletePhoto(currentUserId, photoId)
         result.onSuccess {
-            _feedbackMessage.value = "Foto aus Album entfernt."
+            emitFeedback("Foto aus Album entfernt.")
         }.onFailure { err ->
-            _feedbackMessage.value = err.localizedMessage ?: "Foto konnte nicht gelöscht werden."
+            emitFeedback(err.localizedMessage ?: "Foto konnte nicht gelöscht werden.")
         }
     }
 
     fun setShareLocationEnabled(enabled: Boolean) {
         repository.setShareLocationEnabled(currentUserId, enabled)
-        _feedbackMessage.value = if (enabled) {
-            "Fundorte werden für verbundene Freunde freigegeben."
-        } else {
-            "Deine Fundorte bleiben jetzt vollständig privat."
-        }
+        emitFeedback(
+            if (enabled) {
+                "Fundorte werden für verbundene Freunde freigegeben."
+            } else {
+                "Deine Fundorte bleiben jetzt vollständig privat."
+            }
+        )
     }
 
     fun syncNow() {
         viewModelScope.launch {
             repository.refreshLocalProfileStats(currentUserId)
-            _feedbackMessage.value = "Alle lokalen Daten sind aktuell."
+            emitFeedback("Alle lokalen Daten sind aktuell.")
         }
     }
 
     fun sendFriendRequest(target: PublicBirdProfile) {
         val result = repository.sendFriendRequest(currentUserId, target)
         result.onSuccess {
-            _feedbackMessage.value = "Freundschaftsanfrage an ${target.username} gesendet."
+            emitFeedback("Freundschaftsanfrage an ${target.username} gesendet.")
         }.onFailure { err ->
-            _feedbackMessage.value = err.localizedMessage ?: "Anfrage konnte nicht gesendet werden."
+            emitFeedback(err.localizedMessage ?: "Anfrage konnte nicht gesendet werden.")
         }
     }
 
     fun acceptFriendRequest(requestId: String, fromUsername: String) {
         val result = repository.acceptFriendRequest(requestId)
         result.onSuccess {
-            _feedbackMessage.value = "$fromUsername ist jetzt mit dir befreundet."
+            emitFeedback("$fromUsername ist jetzt mit dir befreundet.")
         }.onFailure { err ->
-            _feedbackMessage.value = err.localizedMessage ?: "Anfrage konnte nicht angenommen werden."
+            emitFeedback(err.localizedMessage ?: "Anfrage konnte nicht angenommen werden.")
         }
     }
 
     fun declineFriendRequest(requestId: String) {
         val result = repository.declineFriendRequest(requestId)
         result.onSuccess {
-            _feedbackMessage.value = "Anfrage abgelehnt."
+            emitFeedback("Anfrage abgelehnt.")
         }
     }
 
@@ -618,9 +686,9 @@ class SaalfeldViewModel(
     fun removeFriend(friendUid: String, username: String) {
         val result = repository.removeFriend(currentUserId, friendUid)
         result.onSuccess {
-            _feedbackMessage.value = "$username aus Freunden entfernt."
+            emitFeedback("$username aus Freunden entfernt.")
         }.onFailure { err ->
-            _feedbackMessage.value = err.localizedMessage ?: "Konnte Freund nicht entfernen."
+            emitFeedback(err.localizedMessage ?: "Konnte Freund nicht entfernen.")
         }
     }
 

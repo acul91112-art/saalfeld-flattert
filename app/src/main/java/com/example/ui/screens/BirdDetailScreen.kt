@@ -84,6 +84,10 @@ import com.example.ui.theme.ForestSurface
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextSage
 import com.example.ui.theme.TextWhite
+import android.graphics.Bitmap
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -331,8 +335,10 @@ fun BirdDetailScreen(
                             contentPadding = PaddingValues(vertical = 2.dp)
                         ) {
                             items(speciesPhotos, key = { it.id }) { photo ->
-                                val bmp = remember(photo.filePath) {
-                                    PhotoStorageManager.loadPhotoBitmap(photo.filePath)
+                                val bmp by produceState<Bitmap?>(initialValue = null, photo.filePath) {
+                                    value = withContext(Dispatchers.IO) {
+                                        PhotoStorageManager.loadPhotoBitmap(photo.filePath)
+                                    }
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
@@ -340,9 +346,10 @@ fun BirdDetailScreen(
                                     border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.5f)),
                                     modifier = Modifier.size(120.dp)
                                 ) {
-                                    if (bmp != null) {
+                                    val loadedBmp = bmp
+                                    if (loadedBmp != null) {
                                         Image(
-                                            bitmap = bmp.asImageBitmap(),
+                                            bitmap = loadedBmp.asImageBitmap(),
                                             contentDescription = "Eigenes Foto von ${species.germanName}",
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()

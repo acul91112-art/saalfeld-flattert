@@ -83,12 +83,22 @@ import com.example.ui.theme.TextWhite
 import com.example.ui.theme.rarityColor
 import com.example.ui.viewmodel.DiscoveryFilter
 
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.ExtendedFloatingActionButton
+import com.example.ui.components.SightingDraftResult
+import com.example.ui.components.SightingEditorDialog
+import com.example.ui.viewmodel.matchesBirdQuery
+import com.example.ui.viewmodel.normalizeGermanSearch
+
 @Composable
 fun BirdRegisterScreen(
     birds: List<BirdWithProgress>,
+    allBirds: List<BirdWithProgress> = birds,
     totalCatalogCount: Int,
+    discoveredCount: Int = birds.count { it.discovered },
     userPhotos: List<SavedBirdPhoto>,
     searchQuery: String,
+    filterResetKey: Int = 0,
     selectedRarity: Int?,
     selectedFamily: String? = null,
     availableFamilies: List<String> = emptyList(),
@@ -101,6 +111,7 @@ fun BirdRegisterScreen(
     onRequestImage: (BirdSpecies) -> Unit,
     onOpenSpeciesDetail: (BirdWithProgress) -> Unit,
     onRecordSighting: (BirdSpecies, Int) -> Unit,
+    onCreateSighting: ((BirdSpecies, SightingDraftResult) -> Unit)? = null,
     onBack: (() -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(0.dp)
 ) {
@@ -110,79 +121,100 @@ fun BirdRegisterScreen(
 
     var showSourcesDialog by remember { mutableStateOf(false) }
     var showFamilyDialog by remember { mutableStateOf(false) }
-    var queryField by remember { mutableStateOf(TextFieldValue(searchQuery)) }
-    val photoCountsBySpecies = remember(userPhotos) {
-        userPhotos.mapNotNull { it.speciesId }.groupingBy { it }.eachCount()
-    }
+    var showAddSpeciesPicker by remember { mutableStateOf(false) }
+    var creatingForSpecies by remember { mutableStateOf<BirdSpecies?>(null) }
 
-    LaunchedEffect(searchQuery) {
-        if (queryField.text != searchQuery) {
-            queryField = TextFieldValue(
-                text = searchQuery,
-                selection = TextRange(searchQuery.length)
-            )
+    var queryField by remember {
+        mutableStateOf(TextFieldValue(searchQuery, TextRange(searchQuery.length)))
+    }
+    var lastHandledResetKey by remember { mutableStateOf(filterResetKey) }
+    LaunchedEffect(filterResetKey) {
+        if (filterResetKey != lastHandledResetKey) {
+            lastHandledResetKey = filterResetKey
+            queryField = TextFieldValue(searchQuery, TextRange(searchQuery.length))
         }
     }
 
-    Column(
+    val listState = rememberLazyListState()
+    LaunchedEffect(discoveryFilter, selectedRarity, selectedFamily, searchQuery) {
+        listState.scrollToItem(0)
+    }
+
+    val photoCountsBySpecies = remember(userPhotos) {
+        userPhotos.mapNotNull { it.speciesId }.groupingBy { it }.eachCount()
+    }
+    val undiscoveredCount = (totalCatalogCount - discoveredCount).coerceAtLeast(0)
+    val hasActiveFilter = queryField.text.isNotBlank() ||
+        selectedRarity != null ||
+        selectedFamily != null ||
+        discoveryFilter != DiscoveryFilter.ALL
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(contentPadding),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(contentPadding)
     ) {
-        Column(modifier = Modifier.widthIn(max = 720.dp)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (onBack != null) 8.dp else 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (onBack != null) {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.testTag("register_back_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Zurück zur Startseite",
-                                tint = TextWhite
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Column(modifier = Modifier.widthIn(max = 720.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = if (onBack != null) 8.dp else 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (onBack != null) {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier.testTag("register_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Zurück zur Startseite",
+                                    tint = TextWhite
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = "Vogelalbum Thüringen",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = TextWhite
+                            )
+                            Text(
+                                text = "${birds.size} von $totalCatalogCount Arten · $discoveredCount entdeckt",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = EmeraldPrimary
                             )
                         }
                     }
-                    Column {
-                        Text(
-                            text = "Vogelalbum Thüringen",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = TextWhite
-                        )
-                        Text(
-                            text = "${birds.size} von $totalCatalogCount Arten · Für Details antippen",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = EmeraldPrimary
+
+                    IconButton(onClick = { showSourcesDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = "Bildquellen und Lizenzen anzeigen",
+                            tint = TextSage
                         )
                     }
                 }
 
-                IconButton(onClick = { showSourcesDialog = true }) {
-                    Icon(
-                        imageVector = Icons.Rounded.Info,
-                        contentDescription = "Bildquellen und Lizenzen anzeigen",
-                        tint = TextSage
-                    )
-                }
-            }
-
-            OutlinedTextField(
-                value = queryField,
-                onValueChange = { next ->
-                    queryField = next
-                    if (next.text != searchQuery) {
-                        onSearchQueryChange(next.text)
-                    }
-                },
-                placeholder = { Text("Art, Familie oder Lebensraum suchen...") },
+                OutlinedTextField(
+                    value = queryField,
+                    onValueChange = { next ->
+                        val prevText = queryField.text
+                        queryField = next
+                        if (next.text != prevText) {
+                            onSearchQueryChange(next.text)
+                        }
+                    },
+                    placeholder = { Text("Art, Familie oder Lebensraum suchen...") },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.Search,
@@ -233,16 +265,22 @@ fun BirdRegisterScreen(
             ) {
                 DiscoveryFilter.entries.forEach { filter ->
                     val selected = discoveryFilter == filter
+                    val countLabel = when (filter) {
+                        DiscoveryFilter.ALL -> "${filter.label} ($totalCatalogCount)"
+                        DiscoveryFilter.DISCOVERED -> "${filter.label} ($discoveredCount)"
+                        DiscoveryFilter.UNDISCOVERED -> "${filter.label} ($undiscoveredCount)"
+                    }
                     FilterChip(
                         selected = selected,
                         onClick = { onDiscoveryFilterChange(filter) },
-                        label = { Text(filter.label) },
+                        label = { Text(countLabel) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = EmeraldDarkContainer,
                             selectedLabelColor = MintOnContainer,
                             containerColor = ForestSurface,
                             labelColor = TextSage
-                        )
+                        ),
+                        modifier = Modifier.testTag("register_filter_${filter.name.lowercase()}")
                     )
                 }
 
@@ -297,7 +335,47 @@ fun BirdRegisterScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            if (hasActiveFilter) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    val activeParts = buildList {
+                        if (discoveryFilter != DiscoveryFilter.ALL) add(discoveryFilter.label)
+                        if (selectedRarity != null) add("Stufe $selectedRarity")
+                        if (selectedFamily != null) add(selectedFamily)
+                        if (queryField.text.isNotBlank()) add("„${queryField.text.trim()}“")
+                    }
+                    Text(
+                        text = "Aktiv: ${activeParts.joinToString(" · ")}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CrownGold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            queryField = TextFieldValue("")
+                            onResetFilters()
+                        },
+                        modifier = Modifier.testTag("register_reset_filters_inline")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = null,
+                            tint = EmeraldPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(" Zurücksetzen", color = EmeraldPrimary, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.height(6.dp))
+            }
 
             if (birds.isEmpty()) {
                 Box(
@@ -311,18 +389,24 @@ fun BirdRegisterScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "Keine Thüringer Vogelart für diesen Filter gefunden.",
+                            text = if (discoveryFilter == DiscoveryFilter.DISCOVERED && discoveredCount == 0) {
+                                "Du hast noch keine Vogelarten gespeichert. Tippe auf + bei einer Art oder trage eine Beobachtung ein."
+                            } else {
+                                "Keine Thüringer Vogelart für diesen Filter gefunden."
+                            },
                             style = MaterialTheme.typography.bodyLarge,
                             color = TextSage
                         )
-                        if (searchQuery.isNotBlank() || selectedRarity != null || selectedFamily != null || discoveryFilter != DiscoveryFilter.ALL) {
+                        if (hasActiveFilter) {
                             OutlinedButton(
                                 onClick = {
                                     queryField = TextFieldValue("")
                                     onResetFilters()
                                 },
                                 border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.65f)),
-                                modifier = Modifier.height(48.dp)
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("register_reset_filters_empty")
                             ) {
                                 Text("Filter zurücksetzen", color = EmeraldPrimary)
                             }
@@ -331,8 +415,14 @@ fun BirdRegisterScreen(
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 10.dp,
+                        bottom = if (onCreateSighting != null) 88.dp else 16.dp
+                    ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(birds, key = { it.species.id }) { item ->
@@ -346,6 +436,21 @@ fun BirdRegisterScreen(
                     }
                 }
             }
+        }
+        }
+
+        if (onCreateSighting != null && allBirds.isNotEmpty()) {
+            ExtendedFloatingActionButton(
+                onClick = { showAddSpeciesPicker = true },
+                containerColor = EmeraldPrimary,
+                contentColor = com.example.ui.theme.ForestDeep,
+                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                text = { Text("Beobachtung", fontWeight = FontWeight.Bold) },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 16.dp)
+                    .testTag("register_add_observation_fab")
+            )
         }
     }
 
@@ -379,9 +484,9 @@ fun BirdRegisterScreen(
     if (showFamilyDialog) {
         var familySearch by remember { mutableStateOf("") }
         val filteredFamilies = remember(availableFamilies, familySearch) {
-            val q = familySearch.trim().lowercase()
+            val q = normalizeGermanSearch(familySearch)
             if (q.isEmpty()) availableFamilies
-            else availableFamilies.filter { it.lowercase().contains(q) }
+            else availableFamilies.filter { normalizeGermanSearch(it).contains(q) }
         }
         AlertDialog(
             onDismissRequest = { showFamilyDialog = false },
@@ -470,6 +575,92 @@ fun BirdRegisterScreen(
                 TextButton(onClick = { showFamilyDialog = false }) {
                     Text("Schließen", color = EmeraldPrimary)
                 }
+            }
+        )
+    }
+
+    if (showAddSpeciesPicker) {
+        var pickerQuery by remember { mutableStateOf("") }
+        val filteredPicker = remember(allBirds, pickerQuery) {
+            allBirds.map { it.species }
+                .filter { matchesBirdQuery(it, pickerQuery) }
+                .take(80)
+        }
+        AlertDialog(
+            onDismissRequest = { showAddSpeciesPicker = false },
+            containerColor = ForestSurface,
+            title = { Text("Beobachtung eintragen", color = TextWhite) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = pickerQuery,
+                        onValueChange = { pickerQuery = it },
+                        placeholder = { Text("Vogelart suchen...") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = EmeraldPrimary) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = EmeraldPrimary,
+                            unfocusedBorderColor = ForestOutline,
+                            focusedTextColor = TextWhite,
+                            unfocusedTextColor = TextWhite
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 300.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(filteredPicker, key = { it.id }) { sp ->
+                            Surface(
+                                color = ForestElevated,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, ForestOutline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        showAddSpeciesPicker = false
+                                        creatingForSpecies = sp
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(sp.germanName, style = MaterialTheme.typography.titleSmall, color = TextWhite)
+                                        Text(sp.family, style = MaterialTheme.typography.bodySmall, color = TextSage)
+                                    }
+                                    RarityBadge(rarity = sp.rarity, compact = true)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAddSpeciesPicker = false }) {
+                    Text("Abbrechen", color = TextSage)
+                }
+            }
+        )
+    }
+
+    creatingForSpecies?.let { sp ->
+        SightingEditorDialog(
+            species = sp,
+            isEditing = false,
+            onDismiss = { creatingForSpecies = null },
+            onSave = { draft ->
+                creatingForSpecies = null
+                onCreateSighting?.invoke(sp, draft)
             }
         )
     }

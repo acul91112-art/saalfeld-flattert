@@ -322,7 +322,6 @@ private fun AuthenticatedAppShell(
 
     val accountState by saalfeldViewModel.accountState.collectAsStateWithLifecycle()
     val isBusy by saalfeldViewModel.isBusy.collectAsStateWithLifecycle()
-    val feedbackMessage by saalfeldViewModel.feedbackMessage.collectAsStateWithLifecycle()
     val profileError by saalfeldViewModel.profileError.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable(uid) { mutableStateOf(MainTab.HOME) }
@@ -333,11 +332,10 @@ private fun AuthenticatedAppShell(
 
     val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(feedbackMessage) {
-        val msg = feedbackMessage
-        if (!msg.isNullOrBlank()) {
+    LaunchedEffect(saalfeldViewModel) {
+        saalfeldViewModel.feedbackEvents.collect { msg ->
+            snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(msg)
-            saalfeldViewModel.clearFeedback()
         }
     }
 
@@ -445,6 +443,7 @@ private fun AuthenticatedAppShell(
                 val allBirds by saalfeldViewModel.allBirds.collectAsStateWithLifecycle()
                 val filteredBirds by saalfeldViewModel.filteredBirds.collectAsStateWithLifecycle()
                 val searchQuery by saalfeldViewModel.searchQuery.collectAsStateWithLifecycle()
+                val registerFilterResetKey by saalfeldViewModel.registerFilterResetKey.collectAsStateWithLifecycle()
                 val selectedRarity by saalfeldViewModel.selectedRarity.collectAsStateWithLifecycle()
                 val selectedFamily by saalfeldViewModel.selectedFamily.collectAsStateWithLifecycle()
                 val availableFamilies by saalfeldViewModel.availableFamilies.collectAsStateWithLifecycle()
@@ -452,6 +451,7 @@ private fun AuthenticatedAppShell(
                 val userSightings by saalfeldViewModel.userSightings.collectAsStateWithLifecycle()
                 val userPhotos by saalfeldViewModel.userPhotos.collectAsStateWithLifecycle()
                 val sharedMapSightings by saalfeldViewModel.sharedMapSightings.collectAsStateWithLifecycle()
+                val unmappedUserSightings by saalfeldViewModel.unmappedUserSightings.collectAsStateWithLifecycle()
                 val shareLocationEnabled by saalfeldViewModel.shareLocationEnabled.collectAsStateWithLifecycle()
                 val friendRequests by saalfeldViewModel.friendRequests.collectAsStateWithLifecycle()
                 val friendActivities by saalfeldViewModel.friendActivities.collectAsStateWithLifecycle()
@@ -565,6 +565,12 @@ private fun AuthenticatedAppShell(
                             levelProgress = levelProgress,
                             badges = badges,
                             challenges = challenges,
+                            speciesCountPerRarityInCatalog = speciesCountPerRarity,
+                            onOpenRarityTier = { rarity ->
+                                showStatsLevel = false
+                                saalfeldViewModel.openRarityTier(rarity)
+                                currentTab = MainTab.ALBUM
+                            },
                             onOpenSpeciesDetail = { item ->
                                 selectedSpeciesIdForDetail = item.species.id
                             },
@@ -732,6 +738,14 @@ private fun AuthenticatedAppShell(
                                                     shareLocationEnabled = shareLocationEnabled,
                                                     onToggleShareLocation = saalfeldViewModel::setShareLocationEnabled,
                                                     onOpenRegister = { currentTab = MainTab.ALBUM },
+                                                    onOpenDiscoveredBirds = {
+                                                        saalfeldViewModel.openDiscoveredBirds()
+                                                        currentTab = MainTab.ALBUM
+                                                    },
+                                                    onOpenRarityTier = { rarity ->
+                                                        saalfeldViewModel.openRarityTier(rarity)
+                                                        currentTab = MainTab.ALBUM
+                                                    },
                                                     onOpenStatsLevel = { showStatsLevel = true },
                                                     onOpenHistory = { showHistory = true },
                                                     onSyncNow = { saalfeldViewModel.syncNow() },
@@ -747,9 +761,12 @@ private fun AuthenticatedAppShell(
                                             MainTab.ALBUM -> {
                                                 BirdRegisterScreen(
                                                     birds = filteredBirds,
+                                                    allBirds = allBirds,
                                                     totalCatalogCount = allBirds.size,
+                                                    discoveredCount = allBirds.count { it.discovered },
                                                     userPhotos = userPhotos,
                                                     searchQuery = searchQuery,
+                                                    filterResetKey = registerFilterResetKey,
                                                     selectedRarity = selectedRarity,
                                                     selectedFamily = selectedFamily,
                                                     availableFamilies = availableFamilies,
@@ -770,6 +787,18 @@ private fun AuthenticatedAppShell(
                                                             source = SightingSource.REGISTER
                                                         )
                                                     },
+                                                    onCreateSighting = { species, draft ->
+                                                        saalfeldViewModel.recordSighting(
+                                                            species = species,
+                                                            count = draft.count,
+                                                            source = SightingSource.REGISTER,
+                                                            observedAtMillis = draft.observedAtMillis,
+                                                            latitude = draft.latitude,
+                                                            longitude = draft.longitude,
+                                                            locationLabel = draft.locationLabel,
+                                                            note = draft.note
+                                                        )
+                                                    },
                                                     contentPadding = screenPadding
                                                 )
                                             }
@@ -778,12 +807,39 @@ private fun AuthenticatedAppShell(
                                                 BirdMapScreen(
                                                     currentUserId = uid,
                                                     mapSightings = sharedMapSightings,
+                                                    unmappedSightings = unmappedUserSightings,
                                                     allBirds = allBirds,
                                                     profiles = profilesList,
                                                     shareLocationEnabled = shareLocationEnabled,
                                                     onToggleShareLocation = saalfeldViewModel::setShareLocationEnabled,
                                                     onOpenSpeciesDetail = { item ->
                                                         selectedSpeciesIdForDetail = item.species.id
+                                                    },
+                                                    onCreateSighting = { species, draft ->
+                                                        saalfeldViewModel.recordSighting(
+                                                            species = species,
+                                                            count = draft.count,
+                                                            source = SightingSource.REGISTER,
+                                                            observedAtMillis = draft.observedAtMillis,
+                                                            latitude = draft.latitude,
+                                                            longitude = draft.longitude,
+                                                            locationLabel = draft.locationLabel,
+                                                            note = draft.note
+                                                        )
+                                                    },
+                                                    onUpdateSighting = { sightingId, draft ->
+                                                        saalfeldViewModel.updateSighting(
+                                                            sightingId = sightingId,
+                                                            newCount = draft.count,
+                                                            newObservedAtMillis = draft.observedAtMillis,
+                                                            newLatitude = draft.latitude,
+                                                            newLongitude = draft.longitude,
+                                                            newLocationLabel = draft.locationLabel,
+                                                            newNote = draft.note
+                                                        )
+                                                    },
+                                                    onDeleteSighting = { sightingId ->
+                                                        saalfeldViewModel.deleteSighting(sightingId)
                                                     },
                                                     contentPadding = screenPadding
                                                 )

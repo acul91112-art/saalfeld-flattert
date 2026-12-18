@@ -15,6 +15,15 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import com.example.data.model.MapLandmark
 import com.example.data.model.ThuringiaGeo
 import com.example.ui.theme.CrownGold
@@ -24,6 +33,7 @@ import com.example.ui.theme.ForestDeep
 import com.example.ui.theme.ForestElevated
 import com.example.ui.theme.ForestOutline
 import com.example.ui.theme.TextSage
+import com.example.ui.theme.TextWhite
 import com.example.ui.theme.rarityColor
 
 data class MapPinData(
@@ -66,25 +76,41 @@ fun ThuringiaMapCanvas(
     onPinTap: ((MapPinData) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val textMeasurer = rememberTextMeasurer()
+    val hitRadiusPx = with(LocalDensity.current) { 28.dp.toPx() }
+    val labelStyle = TextStyle(
+        color = TextWhite.copy(alpha = 0.9f),
+        fontSize = 10.sp,
+        fontWeight = FontWeight.SemiBold
+    )
+    val riverLabelStyle = TextStyle(
+        color = Color(0xFF7DD3FC),
+        fontSize = 9.sp,
+        fontWeight = FontWeight.Bold
+    )
+
     Box(
         modifier = modifier.background(ForestDeep)
     ) {
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(pins, zoom, panOffset, onMapTapLatLon, onPinTap) {
+                .pointerInput(pins, zoom, panOffset, hitRadiusPx, onMapTapLatLon, onPinTap) {
                     detectTapGestures { tap ->
                         val w = size.width.toFloat().coerceAtLeast(1f)
                         val h = size.height.toFloat().coerceAtLeast(1f)
                         val center = Offset(w / 2f, h / 2f)
 
                         if (onPinTap != null && pins.isNotEmpty()) {
-                            val hitPin = pins.firstOrNull { pin ->
+                            val hitPin = pins.map { pin ->
                                 val (nx, ny) = MapProjection.latLonToNormalized(pin.lat, pin.lon)
                                 val base = Offset(nx * w, ny * h)
                                 val screen = center + (base - center) * zoom + panOffset
-                                (tap - screen).getDistance() <= 44f
+                                pin to (tap - screen).getDistance()
                             }
+                                .filter { it.second <= hitRadiusPx }
+                                .minByOrNull { it.second }
+                                ?.first
                             if (hitPin != null) {
                                 onPinTap(hitPin)
                                 return@detectTapGestures
@@ -187,6 +213,19 @@ fun ThuringiaMapCanvas(
                 style = Stroke(width = 5f * zoom.coerceAtMost(1.6f), cap = StrokeCap.Round)
             )
 
+            // Hohenwarte-Stausee water body
+            val lakeCenter = latLonScreen(50.6186, 11.4914)
+            drawOval(
+                color = Color(0xFF0EA5E9).copy(alpha = 0.28f),
+                topLeft = Offset(lakeCenter.x - 28f * zoom, lakeCenter.y - 11f * zoom),
+                size = Size(56f * zoom, 22f * zoom)
+            )
+            drawOval(
+                color = Color(0xFF38BDF8).copy(alpha = 0.55f),
+                topLeft = Offset(lakeCenter.x - 20f * zoom, lakeCenter.y - 7f * zoom),
+                size = Size(40f * zoom, 14f * zoom)
+            )
+
             // Forest boundary contour ring
             drawCircle(
                 color = EmeraldPrimary.copy(alpha = 0.14f),
@@ -195,7 +234,18 @@ fun ThuringiaMapCanvas(
                 style = gridStroke
             )
 
-            // Landmarks
+            // River label
+            val saaleLabelPos = latLonScreen(50.79, 11.45)
+            if (saaleLabelPos.x in 16f..(w - 60f) && saaleLabelPos.y in 16f..(h - 24f)) {
+                drawText(
+                    textMeasurer = textMeasurer,
+                    text = "Saale",
+                    topLeft = Offset(saaleLabelPos.x + 8f, saaleLabelPos.y - 6f),
+                    style = riverLabelStyle
+                )
+            }
+
+            // Landmarks with readable labels
             ThuringiaGeo.landmarks.forEach { landmark: MapLandmark ->
                 val pos = latLonScreen(landmark.lat, landmark.lon)
                 val dotColor = when (landmark.kind) {
@@ -204,7 +254,41 @@ fun ThuringiaMapCanvas(
                     else -> TextSage
                 }
                 drawCircle(color = ForestDeep, radius = 9f, center = pos)
-                drawCircle(color = dotColor.copy(alpha = 0.85f), radius = 6f, center = pos)
+                drawCircle(color = dotColor.copy(alpha = 0.9f), radius = 5.5f, center = pos)
+
+                val shortLabel = when {
+                    landmark.name.startsWith("Saalfeld") -> "Saalfeld"
+                    landmark.name.startsWith("Feengrotten") -> "Feengrotten"
+                    landmark.name.startsWith("Hohenwarte") -> "Hohenwarte"
+                    landmark.name.startsWith("Jena") -> "Jena"
+                    landmark.name.startsWith("Ilmenau") -> "Ilmenau"
+                    else -> landmark.name
+                }
+                val measured = textMeasurer.measure(shortLabel, style = labelStyle)
+                val offset = when (shortLabel) {
+                    "Feengrotten" -> Offset(-measured.size.width.toFloat() - 8f, 6f)
+                    "Saalfeld" -> Offset(9f, -measured.size.height.toFloat() - 2f)
+                    "Hohenwarte" -> Offset(-measured.size.width.toFloat() / 2f, 12f)
+                    "Bad Blankenburg" -> Offset(-measured.size.width.toFloat() - 8f, -measured.size.height.toFloat() / 2f)
+                    "Ilmenau" -> Offset(9f, -measured.size.height.toFloat() / 2f)
+                    else -> Offset(9f, -measured.size.height.toFloat() / 2f)
+                }
+                val lx = pos.x + offset.x
+                val ly = pos.y + offset.y
+                if (lx > 2f && lx + measured.size.width < w - 2f && ly > 2f && ly + measured.size.height < h - 2f) {
+                    drawRoundRect(
+                        color = ForestDeep.copy(alpha = 0.72f),
+                        topLeft = Offset(lx - 4f, ly - 1.5f),
+                        size = Size(measured.size.width + 8f, measured.size.height + 3f),
+                        cornerRadius = CornerRadius(6f, 6f)
+                    )
+                    drawText(
+                        textMeasurer = textMeasurer,
+                        text = shortLabel,
+                        topLeft = Offset(lx, ly),
+                        style = labelStyle
+                    )
+                }
             }
 
             // Sighting pins with category shape accents

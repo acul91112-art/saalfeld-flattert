@@ -208,4 +208,37 @@ class ExampleUnitTest {
         assertTrue(details.description.contains("Finken"))
         assertTrue(details.facts.size >= 3)
     }
+
+    @Test
+    fun matchesBirdQuerySupportsGermanUmlautsAndMultiTokenQueries() {
+        val blackcap = BirdSpecies(
+            id = "sylvia_atricapilla",
+            germanName = "Mönchsgrasmücke",
+            scientificName = "Sylvia atricapilla",
+            family = "Grasmückenartige",
+            rarity = 1,
+            habitat = "Laubwälder und Gärten"
+        )
+        val whiteStork = BirdSpecies(
+            id = "ciconia_ciconia",
+            germanName = "Weißstorch",
+            scientificName = "Ciconia ciconia",
+            family = "Störche",
+            rarity = 3,
+            habitat = "Feuchtwiesen und Auen"
+        )
+
+        assertTrue(com.example.ui.viewmodel.matchesBirdQuery(blackcap, "Mönchsgrasmücke"))
+        assertTrue(com.example.ui.viewmodel.matchesBirdQuery(blackcap, "moenchs"))
+        assertTrue(com.example.ui.viewmodel.matchesBirdQuery(blackcap, "monchs"))
+        assertTrue(com.example.ui.viewmodel.matchesBirdQuery(blackcap, "grasmuecke"))
+        assertTrue(com.example.ui.viewmodel.matchesBirdQuery(blackcap, "grasmucke"))
+        assertTrue(com.example.ui.viewmodel.matchesBirdQuery(blackcap, "sylvia wald"))
+        assertTrue(com.example.ui.viewmodel.matchesBirdQuery(blackcap, "   "))
+        assertFalse(com.example.ui.viewmodel.matchesBirdQuery(blackcap, "eisvogel"))
+
+        assertTrue(com.example.ui.viewmodel.matchesBirdQuery(whiteStork, "weissstorch"))
+        assertTrue(com.example.ui.viewmodel.matchesBirdQuery(whiteStork, "stoerche"))
+        assertTrue(com.example.ui.viewmodel.matchesBirdQuery(whiteStork, "feuchtwiesen"))
+    }
 }

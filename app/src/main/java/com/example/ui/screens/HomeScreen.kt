@@ -101,6 +101,8 @@ fun HomeScreen(
     shareLocationEnabled: Boolean,
     onToggleShareLocation: (Boolean) -> Unit,
     onOpenRegister: () -> Unit,
+    onOpenDiscoveredBirds: () -> Unit = onOpenRegister,
+    onOpenRarityTier: (Int) -> Unit = { onOpenRegister() },
     onOpenStatsLevel: () -> Unit,
     onOpenHistory: () -> Unit,
     onSyncNow: () -> Unit,
@@ -426,18 +428,24 @@ fun HomeScreen(
                 StatHighlightCard(
                     title = "Entdeckte Arten",
                     value = "$animatedSpecies",
-                    subtitle = "von $totalCatalogSpecies Arten",
+                    subtitle = "von $totalCatalogSpecies Arten · Tippen",
                     icon = Icons.Rounded.Visibility,
                     accent = EmeraldPrimary,
-                    modifier = Modifier.weight(1f)
+                    onClick = onOpenDiscoveredBirds,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("home_discovered_card")
                 )
                 StatHighlightCard(
                     title = "Gezählte Vögel",
                     value = "$animatedTotalBirds",
-                    subtitle = "Monat: ${statsSummary.monthBirds} Vögel",
+                    subtitle = "Monat: ${statsSummary.monthBirds} · Verlauf",
                     icon = Icons.Rounded.Pets,
                     accent = CrownGold,
-                    modifier = Modifier.weight(1f)
+                    onClick = onOpenHistory,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("home_counted_card")
                 )
             }
 
@@ -487,32 +495,55 @@ fun HomeScreen(
                         val progress = (discoveredInTier.toFloat() / catalogTotalInTier.toFloat()).coerceIn(0f, 1f)
                         val color = rarityColor(rarity)
 
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            color = ForestElevated.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (discoveredInTier > 0) color.copy(alpha = 0.45f) else ForestOutline
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onOpenRarityTier(rarity) }
+                                .testTag("home_rarity_row_$rarity")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                RarityBadge(rarity = rarity, compact = false)
-                                Text(
-                                    text = "$discoveredInTier Arten · $birdsInTier Vögel",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = TextWhite,
-                                    fontWeight = FontWeight.Bold
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RarityBadge(rarity = rarity, compact = false)
+                                    Text(
+                                        text = "$discoveredInTier / $catalogTotalInTier Arten · $birdsInTier Vögel",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TextWhite,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    color = color,
+                                    trackColor = ForestDeep,
+                                    strokeCap = StrokeCap.Round,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(50))
                                 )
                             }
-                            LinearProgressIndicator(
-                                progress = { progress },
-                                color = color,
-                                trackColor = ForestElevated,
-                                strokeCap = StrokeCap.Round,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(50))
-                            )
                         }
                     }
+                    Text(
+                        text = "Tippe auf eine Seltenheitsstufe, um die passenden Arten im Album zu öffnen.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSage
+                    )
                 }
             }
         }
@@ -663,10 +694,13 @@ private fun StatHighlightCard(
     subtitle: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     accent: Color,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Card(
-        modifier = modifier,
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .let { base -> if (onClick != null) base.clickable { onClick() } else base },
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = ForestSurface),
         border = BorderStroke(1.dp, accent.copy(alpha = 0.4f))

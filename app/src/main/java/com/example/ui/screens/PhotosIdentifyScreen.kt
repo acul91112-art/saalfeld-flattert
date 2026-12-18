@@ -115,6 +115,10 @@ import com.example.ui.theme.MintOnContainer
 import com.example.ui.theme.TextSage
 import com.example.ui.theme.TextWhite
 import com.example.ui.viewmodel.PhotoStage
+import androidx.compose.runtime.produceState
+import com.example.ui.viewmodel.matchesBirdQuery
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -455,8 +459,10 @@ fun PhotosIdentifyScreen(
                                     modifier = Modifier.fillMaxSize()
                                 ) {
                                     items(savedPhotos, key = { it.id }) { photo ->
-                                        val bmp = remember(photo.filePath) {
-                                            PhotoStorageManager.loadThumbnailBitmap(photo.filePath)
+                                        val bmp by produceState<Bitmap?>(initialValue = null, photo.filePath) {
+                                            value = withContext(Dispatchers.IO) {
+                                                PhotoStorageManager.loadThumbnailBitmap(photo.filePath)
+                                            }
                                         }
                                         val species = photo.speciesId?.let { birdsById[it]?.species }
                                         Card(
@@ -476,9 +482,10 @@ fun PhotosIdentifyScreen(
                                                         .background(ForestElevated),
                                                     contentAlignment = Alignment.Center
                                                 ) {
-                                                    if (bmp != null) {
+                                                    val loadedBmp = bmp
+                                                    if (loadedBmp != null) {
                                                         Image(
-                                                            bitmap = bmp.asImageBitmap(),
+                                                            bitmap = loadedBmp.asImageBitmap(),
                                                             contentDescription = species?.germanName ?: "Gespeichertes Vogelfoto",
                                                             contentScale = ContentScale.Crop,
                                                             modifier = Modifier.fillMaxSize()
@@ -566,13 +573,7 @@ fun PhotosIdentifyScreen(
                 mutableStateOf(TextFieldValue(""))
             }
             val filtered = remember(queryField.text, allBirds) {
-                val q = queryField.text.trim().lowercase()
-                if (q.isEmpty()) allBirds
-                else allBirds.filter {
-                    it.species.germanName.lowercase().contains(q) ||
-                        it.species.scientificName.lowercase().contains(q) ||
-                        it.species.family.lowercase().contains(q)
-                }
+                allBirds.filter { matchesBirdQuery(it.species, queryField.text) }
             }
 
             Column(
@@ -983,7 +984,11 @@ private fun AlbumPhotoDetailDialog(
     onOpenSpeciesDetail: (BirdWithProgress) -> Unit,
     onDelete: () -> Unit
 ) {
-    val bmp = remember(photo.filePath) { PhotoStorageManager.loadPhotoBitmap(photo.filePath) }
+    val bmp by produceState<Bitmap?>(initialValue = null, photo.filePath) {
+        value = withContext(Dispatchers.IO) {
+            PhotoStorageManager.loadPhotoBitmap(photo.filePath)
+        }
+    }
     var showSpeciesPicker by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
@@ -1026,9 +1031,10 @@ private fun AlbumPhotoDetailDialog(
                         .background(ForestElevated),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (bmp != null) {
+                    val loadedBmp = bmp
+                    if (loadedBmp != null) {
                         Image(
-                            bitmap = bmp.asImageBitmap(),
+                            bitmap = loadedBmp.asImageBitmap(),
                             contentDescription = "Vogelfoto",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -1092,12 +1098,7 @@ private fun AlbumPhotoDetailDialog(
     if (showSpeciesPicker) {
         var searchField by remember { mutableStateOf(TextFieldValue("")) }
         val filtered = remember(searchField.text, allBirds) {
-            val q = searchField.text.trim().lowercase()
-            if (q.isEmpty()) allBirds.take(60)
-            else allBirds.filter {
-                it.species.germanName.lowercase().contains(q) ||
-                    it.species.scientificName.lowercase().contains(q)
-            }.take(60)
+            allBirds.filter { matchesBirdQuery(it.species, searchField.text) }.take(60)
         }
         AlertDialog(
             onDismissRequest = { showSpeciesPicker = false },
