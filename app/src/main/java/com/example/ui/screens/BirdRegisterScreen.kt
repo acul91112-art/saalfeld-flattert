@@ -87,8 +87,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExtendedFloatingActionButton
 import com.example.ui.components.SightingDraftResult
 import com.example.ui.components.SightingEditorDialog
-import com.example.ui.viewmodel.matchesBirdQuery
 import com.example.ui.viewmodel.normalizeGermanSearch
+import com.example.ui.viewmodel.rankBirdsByQuery
 
 @Composable
 fun BirdRegisterScreen(
@@ -107,6 +107,7 @@ fun BirdRegisterScreen(
     onToggleRarity: (Int?) -> Unit,
     onSelectFamily: (String?) -> Unit = {},
     onDiscoveryFilterChange: (DiscoveryFilter) -> Unit,
+    onOnlyRarityTier: (Int) -> Unit = { onToggleRarity(it) },
     onResetFilters: () -> Unit = {},
     onRequestImage: (BirdSpecies) -> Unit,
     onOpenSpeciesDetail: (BirdWithProgress) -> Unit,
@@ -142,6 +143,9 @@ fun BirdRegisterScreen(
 
     val photoCountsBySpecies = remember(userPhotos) {
         userPhotos.mapNotNull { it.speciesId }.groupingBy { it }.eachCount()
+    }
+    val rarityCounts = remember(allBirds) {
+        (1..5).associateWith { r -> allBirds.count { it.species.rarity == r } }
     }
     val undiscoveredCount = (totalCatalogCount - discoveredCount).coerceAtLeast(0)
     val hasActiveFilter = queryField.text.isNotBlank() ||
@@ -317,20 +321,30 @@ fun BirdRegisterScreen(
                         modifier = Modifier.testTag("register_family_filter")
                     )
                 }
+            }
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 (1..5).forEach { rarity ->
                     val selected = selectedRarity == rarity
                     val color = rarityColor(rarity)
+                    val count = rarityCounts[rarity] ?: 0
                     FilterChip(
                         selected = selected,
                         onClick = { onToggleRarity(rarity) },
-                        label = { Text("Stufe $rarity") },
+                        label = { Text("Stufe $rarity ($count)") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = color.copy(alpha = 0.25f),
                             selectedLabelColor = color,
                             containerColor = ForestSurface,
                             labelColor = TextSage
-                        )
+                        ),
+                        modifier = Modifier.testTag("register_rarity_$rarity")
                     )
                 }
             }
@@ -397,6 +411,24 @@ fun BirdRegisterScreen(
                             style = MaterialTheme.typography.bodyLarge,
                             color = TextSage
                         )
+                        val rTier = selectedRarity
+                        if (rTier != null && (queryField.text.isNotBlank() || selectedFamily != null || discoveryFilter != DiscoveryFilter.ALL)) {
+                            OutlinedButton(
+                                onClick = {
+                                    queryField = TextFieldValue("")
+                                    onOnlyRarityTier(rTier)
+                                },
+                                border = BorderStroke(1.dp, rarityColor(rTier).copy(alpha = 0.8f)),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("register_only_rarity_button")
+                            ) {
+                                Text(
+                                    text = "Nur Stufe $rTier anzeigen (${rarityCounts[rTier] ?: 0})",
+                                    color = rarityColor(rTier)
+                                )
+                            }
+                        }
                         if (hasActiveFilter) {
                             OutlinedButton(
                                 onClick = {
@@ -582,9 +614,7 @@ fun BirdRegisterScreen(
     if (showAddSpeciesPicker) {
         var pickerQuery by remember { mutableStateOf("") }
         val filteredPicker = remember(allBirds, pickerQuery) {
-            allBirds.map { it.species }
-                .filter { matchesBirdQuery(it, pickerQuery) }
-                .take(80)
+            rankBirdsByQuery(allBirds.map { it.species }, pickerQuery).take(80)
         }
         AlertDialog(
             onDismissRequest = { showAddSpeciesPicker = false },
@@ -766,17 +796,38 @@ private fun BirdRegisterRowCard(
                 }
             }
 
-            FilledTonalIconButton(
-                onClick = onQuickAddOne,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = EmeraldPrimary.copy(alpha = 0.22f),
-                    contentColor = EmeraldPrimary
-                )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "1 ${species.germanName} hinzufügen"
-                )
+                FilledTonalIconButton(
+                    onClick = onQuickAddOne,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = EmeraldPrimary.copy(alpha = 0.24f),
+                        contentColor = EmeraldPrimary
+                    ),
+                    modifier = Modifier.testTag("quick_add_${species.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "1 ${species.germanName} hinzufügen"
+                    )
+                }
+                if (item.count > 0) {
+                    Surface(
+                        color = CrownGold.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, CrownGold.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = "${item.count}×",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CrownGold,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                        )
+                    }
+                }
             }
         }
     }

@@ -1,6 +1,6 @@
 {
-  "name": "Saalfeld flattert",
-  "description": "Thüringer Vogelzähl-App mit Offline-Register, KI-Fotoerkennung, Freundesystem und Bestenlisten",
+  "name": "VogelKing",
+  "description": "VogelKing – Thüringer Vogelzähl-App mit Offline-Register, Satellitenkarte, Fotoalbum, KI-Fotoerkennung und Freundesystem",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

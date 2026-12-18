@@ -105,7 +105,7 @@ class AiBirdIdentifier {
         val prompt = content {
             image(scaledBitmap)
             text(
-                "Du bist ein erfahrener Thüringer Ornithologe für die App 'Saalfeld flattert'. " +
+                "Du bist ein erfahrener Thüringer Ornithologe für die App 'VogelKing'. " +
                     "Analysiere dieses Foto und bestimme die wahrscheinlichste in Thüringen (Deutschland) vorkommende Vogelart. " +
                     "Gib den exakten deutschen Artnamen (z. B. 'Amsel', 'Rotkehlchen', 'Eisvogel', 'Kohlmeise') " +
                     "und den wissenschaftlichen Namen an. Wenn kein Vogel erkennbar ist, setze isBirdDetected auf false und confidencePercent auf 0. " +

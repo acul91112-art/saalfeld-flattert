@@ -775,6 +775,7 @@ private fun AuthenticatedAppShell(
                                                     onToggleRarity = saalfeldViewModel::toggleRarityFilter,
                                                     onSelectFamily = saalfeldViewModel::setFamilyFilter,
                                                     onDiscoveryFilterChange = saalfeldViewModel::setDiscoveryFilter,
+                                                    onOnlyRarityTier = saalfeldViewModel::openRarityTier,
                                                     onResetFilters = saalfeldViewModel::resetRegisterFilters,
                                                     onRequestImage = saalfeldViewModel::requestSpeciesImage,
                                                     onOpenSpeciesDetail = { item ->

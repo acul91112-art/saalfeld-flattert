@@ -133,7 +133,7 @@ fun AuthScreen(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_app_icon_bird_1797440361077),
-                        contentDescription = "Saalfeld flattert Logo",
+                        contentDescription = "VogelKing Logo",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -142,7 +142,7 @@ fun AuthScreen(
                 Spacer(modifier = Modifier.height(20.dp))
 
                 Text(
-                    text = "Saalfeld flattert",
+                    text = "VogelKing",
                     style = MaterialTheme.typography.displayLarge,
                     color = TextWhite,
                     textAlign = TextAlign.Center
@@ -455,7 +455,7 @@ fun ProfileSetupScreen(
                 )
 
                 Text(
-                    text = if (isEditingExisting) "Profil bearbeiten" else "Willkommen bei Saalfeld flattert!",
+                    text = if (isEditingExisting) "Profil bearbeiten" else "Willkommen bei VogelKing!",
                     style = MaterialTheme.typography.headlineMedium,
                     color = TextWhite,
                     textAlign = TextAlign.Center

@@ -361,9 +361,7 @@ fun SightingsHistoryScreen(
     if (showCreateSpeciesPicker) {
         var speciesQuery by remember { mutableStateOf("") }
         val filteredSpecies = remember(allBirds, speciesQuery) {
-            allBirds.map { it.species }
-                .filter { com.example.ui.viewmodel.matchesBirdQuery(it, speciesQuery) }
-                .take(80)
+            com.example.ui.viewmodel.rankBirdsByQuery(allBirds.map { it.species }, speciesQuery).take(80)
         }
         AlertDialog(
             onDismissRequest = { showCreateSpeciesPicker = false },

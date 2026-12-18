@@ -2,6 +2,7 @@ package com.example.data.local
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import com.example.data.model.BirdSpecies
 import com.example.data.model.FriendLinkDoc
 import com.example.data.model.FriendRequestDoc
@@ -1074,7 +1075,8 @@ class LocalAccountStore private constructor(context: Context) {
             loadedAccounts.forEach { acc ->
                 ensureSightingsBackfilledLocked(acc.userId, _progressByUser.value[acc.userId].orEmpty())
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to load local account state from SharedPreferences", e)
         }
     }
 
@@ -1245,10 +1247,14 @@ class LocalAccountStore private constructor(context: Context) {
             put("shareLocationsByUser", shareObj)
         }
 
-        prefs.edit().putString(KEY_STATE_JSON, root.toString()).apply()
+        val committed = prefs.edit().putString(KEY_STATE_JSON, root.toString()).commit()
+        if (!committed) {
+            Log.e(TAG, "SharedPreferences commit() returned false while saving local state")
+        }
     }
 
     companion object {
+        private const val TAG = "LocalAccountStore"
         private const val PREFS_NAME = "saalfeld_local_accounts"
         private const val KEY_STATE_JSON = "state_v1"
 

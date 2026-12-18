@@ -241,4 +241,45 @@ class ExampleUnitTest {
         assertTrue(com.example.ui.viewmodel.matchesBirdQuery(whiteStork, "stoerche"))
         assertTrue(com.example.ui.viewmodel.matchesBirdQuery(whiteStork, "feuchtwiesen"))
     }
+
+    @Test
+    fun rankBirdsByQueryPlacesTurmfalkeFirstForTurmFalke() {
+        val baumfalke = BirdSpecies("falco_subbuteo", "Baumfalke", "Falco subbuteo", "Falken", 2, "Wälder")
+        val wanderfalke = BirdSpecies("falco_peregrinus", "Wanderfalke", "Falco peregrinus", "Falken", 3, "Felsen")
+        val rotfussfalke = BirdSpecies("falco_vespertinus", "Rotfußfalke", "Falco vespertinus", "Falken", 5, "Felder")
+        val sakerfalke = BirdSpecies("falco_cherrug", "Sakerfalke", "Falco cherrug", "Falken", 5, "Offenland")
+        val turmfalke = BirdSpecies("falco_tinnunculus", "Turmfalke", "Falco tinnunculus", "Falken", 1, "Türme und Felder")
+        val sturmmoewe = BirdSpecies("larus_canus", "Sturmmöwe", "Larus canus", "Möwen", 3, "Gewässer")
+
+        val list = listOf(baumfalke, wanderfalke, rotfussfalke, sakerfalke, sturmmoewe, turmfalke)
+        val ranked = com.example.ui.viewmodel.rankBirdsByQuery(list, "turm falke")
+
+        assertEquals(1, ranked.size)
+        assertEquals("Turmfalke", ranked.first().germanName)
+
+        val rankedFalke = com.example.ui.viewmodel.rankBirdsByQuery(list, "falke")
+        assertTrue(rankedFalke.size >= 5)
+        assertFalse(rankedFalke.any { it.germanName == "Sturmmöwe" })
+
+        val rankedExact = com.example.ui.viewmodel.rankBirdsByQuery(list, "rotfuss falke")
+        assertEquals("Rotfußfalke", rankedExact.first().germanName)
+    }
+
+    @Test
+    fun webMercatorProjectionRoundTripsSaalfeldCoordinates() {
+        val lat = 50.6486
+        val lon = 11.3638
+        val zoom = 13
+        val (wx, wy) = com.example.ui.components.WebMercatorProjection.latLonToWorldPixel(lat, lon, zoom)
+        val (outLat, outLon) = com.example.ui.components.WebMercatorProjection.worldPixelToLatLon(wx, wy, zoom)
+        assertEquals(lat, outLat, 1e-6)
+        assertEquals(lon, outLon, 1e-6)
+
+        val centerScreen = com.example.ui.components.WebMercatorProjection.latLonToScreen(
+            lat, lon, lat, lon, zoom, 800f, 600f
+        )
+        assertEquals(400f, centerScreen.x, 0.5f)
+        assertEquals(300f, centerScreen.y, 0.5f)
+    }
 }
+

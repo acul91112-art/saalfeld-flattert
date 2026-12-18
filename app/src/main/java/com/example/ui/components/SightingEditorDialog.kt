@@ -490,6 +490,10 @@ fun MapLocationPickerDialog(
     onClearLocation: () -> Unit,
     onConfirmLocation: (Double, Double, String) -> Unit
 ) {
+    var useSatellite by remember { mutableStateOf(true) }
+    var centerLat by remember(initialLat, initialLon) { mutableStateOf(initialLat) }
+    var centerLon by remember(initialLat, initialLon) { mutableStateOf(initialLon) }
+    var satZoom by remember { mutableIntStateOf(13) }
     var selectedLat by remember(initialLat, initialLon) { mutableStateOf(initialLat) }
     var selectedLon by remember(initialLat, initialLon) { mutableStateOf(initialLon) }
     var resolvedLabel by remember(initialLat, initialLon) {
@@ -534,23 +538,69 @@ fun MapLocationPickerDialog(
                     }
                 }
 
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = useSatellite,
+                        onClick = { useSatellite = true },
+                        label = { Text("Satellit") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EmeraldDarkContainer,
+                            selectedLabelColor = MintOnContainer,
+                            containerColor = ForestElevated,
+                            labelColor = TextSage
+                        )
+                    )
+                    FilterChip(
+                        selected = !useSatellite,
+                        onClick = { useSatellite = false },
+                        label = { Text("Naturkarte") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EmeraldDarkContainer,
+                            selectedLabelColor = MintOnContainer,
+                            containerColor = ForestElevated,
+                            labelColor = TextSage
+                        )
+                    )
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(270.dp)
                         .clip(RoundedCornerShape(18.dp))
                 ) {
-                    ThuringiaMapCanvas(
-                        pins = emptyList(),
-                        selectedPinId = null,
-                        pickedLatLon = selectedLat to selectedLon,
-                        onMapTapLatLon = { lat, lon ->
-                            selectedLat = lat
-                            selectedLon = lon
-                            resolvedLabel = ThuringiaGeo.nearestLandmarkLabel(lat, lon)
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    if (useSatellite) {
+                        SatelliteMapView(
+                            centerLat = centerLat,
+                            centerLon = centerLon,
+                            zoom = satZoom,
+                            pins = emptyList(),
+                            selectedPinId = null,
+                            pickedLatLon = selectedLat to selectedLon,
+                            onCenterChange = { lat, lon ->
+                                centerLat = lat
+                                centerLon = lon
+                            },
+                            onMapTapLatLon = { lat, lon ->
+                                selectedLat = lat
+                                selectedLon = lon
+                                resolvedLabel = ThuringiaGeo.nearestLandmarkLabel(lat, lon)
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        ThuringiaMapCanvas(
+                            pins = emptyList(),
+                            selectedPinId = null,
+                            pickedLatLon = selectedLat to selectedLon,
+                            onMapTapLatLon = { lat, lon ->
+                                selectedLat = lat
+                                selectedLon = lon
+                                resolvedLabel = ThuringiaGeo.nearestLandmarkLabel(lat, lon)
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
 
                 Row(
@@ -566,6 +616,9 @@ fun MapLocationPickerDialog(
                             onClick = {
                                 selectedLat = lm.lat
                                 selectedLon = lm.lon
+                                centerLat = lm.lat
+                                centerLon = lm.lon
+                                satZoom = 14
                                 resolvedLabel = lm.name
                             },
                             label = { Text(lm.name) },

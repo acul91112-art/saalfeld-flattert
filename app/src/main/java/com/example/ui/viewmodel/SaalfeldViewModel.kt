@@ -57,24 +57,107 @@ private fun stripDiacriticsOnly(input: String): String {
         .replace(DIACRITIC_REGEX, "")
 }
 
-fun matchesBirdQuery(species: BirdSpecies, rawQuery: String): Boolean {
+private val NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
+
+private fun compactSearchKey(input: String): String {
+    return stripDiacriticsOnly(input).replace(NON_ALNUM_REGEX, "")
+}
+
+private fun compactFoldedKey(input: String): String {
+    return normalizeGermanSearch(input).replace(NON_ALNUM_REGEX, "")
+}
+
+fun birdSearchScore(species: BirdSpecies, rawQuery: String): Int {
     val trimmed = rawQuery.trim()
-    if (trimmed.isEmpty()) return true
+    if (trimmed.isEmpty()) return 1
+
+    val qRaw = trimmed.lowercase(Locale.GERMANY)
+    val qFold = normalizeGermanSearch(trimmed)
+    val qPlain = stripDiacriticsOnly(trimmed)
+    val qCompactPlain = compactSearchKey(trimmed)
+    val qCompactFold = compactFoldedKey(trimmed)
+
+    val nameRaw = species.germanName.lowercase(Locale.GERMANY)
+    val nameFold = normalizeGermanSearch(species.germanName)
+    val namePlain = stripDiacriticsOnly(species.germanName)
+    val nameCompactPlain = compactSearchKey(species.germanName)
+    val nameCompactFold = compactFoldedKey(species.germanName)
+
+    val sciRaw = species.scientificName.lowercase(Locale.GERMANY)
+    val sciCompact = compactSearchKey(species.scientificName)
+
+    val famPlain = stripDiacriticsOnly(species.family)
+    val famFold = normalizeGermanSearch(species.family)
+    val habPlain = stripDiacriticsOnly(species.habitat)
+    val habFold = normalizeGermanSearch(species.habitat)
+
+    // Exact German name matches always win
+    if (nameRaw == qRaw || nameFold == qFold || namePlain == qPlain) return 1000
+    // Exact compound match ignoring spaces/hyphens (e.g. "turm falke" == "Turmfalke")
+    if (qCompactPlain.isNotEmpty() && (nameCompactPlain == qCompactPlain || nameCompactFold == qCompactFold)) return 950
+    // Prefix matches on German name
+    if (nameRaw.startsWith(qRaw) || nameFold.startsWith(qFold) || namePlain.startsWith(qPlain)) return 850
+    if (qCompactPlain.isNotEmpty() && (nameCompactPlain.startsWith(qCompactPlain) || nameCompactFold.startsWith(qCompactFold))) return 800
+    // Substring matches on German name
+    if (nameRaw.contains(qRaw) || nameFold.contains(qFold) || namePlain.contains(qPlain)) return 650
+    if (qCompactPlain.isNotEmpty() && (nameCompactPlain.contains(qCompactPlain) || nameCompactFold.contains(qCompactFold))) return 600
+    // Scientific name matches
+    if (sciRaw == qRaw || (qCompactPlain.isNotEmpty() && sciCompact == qCompactPlain)) return 520
+    if (sciRaw.startsWith(qRaw) || (qCompactPlain.isNotEmpty() && sciCompact.startsWith(qCompactPlain))) return 470
+    if (sciRaw.contains(qRaw) || (qCompactPlain.isNotEmpty() && sciCompact.contains(qCompactPlain))) return 420
+
     val tokens = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
-    if (tokens.isEmpty()) return true
+    if (tokens.isEmpty()) return 1
 
-    val haystackRaw = "${species.germanName} ${species.scientificName} ${species.family} ${species.habitat}".lowercase(Locale.GERMANY)
-    val haystackFolded = normalizeGermanSearch(haystackRaw)
-    val haystackPlain = stripDiacriticsOnly(haystackRaw)
-
-    return tokens.all { token ->
+    fun fieldMatchesToken(raw: String, fold: String, plain: String, token: String): Boolean {
         val rawTok = token.lowercase(Locale.GERMANY)
-        val foldedTok = normalizeGermanSearch(token)
+        val foldTok = normalizeGermanSearch(token)
         val plainTok = stripDiacriticsOnly(token)
-        haystackRaw.contains(rawTok) ||
-            haystackFolded.contains(foldedTok) ||
-            haystackPlain.contains(plainTok)
+        return raw.contains(rawTok) || fold.contains(foldTok) || plain.contains(plainTok)
     }
+
+    if (tokens.all { fieldMatchesToken(nameRaw, nameFold, namePlain, it) }) return 360
+
+    val famRaw = species.family.lowercase(Locale.GERMANY)
+    val habRaw = species.habitat.lowercase(Locale.GERMANY)
+
+    if (tokens.all { fieldMatchesToken(famRaw, famFold, famPlain, it) }) return 220
+    if (tokens.all { fieldMatchesToken(habRaw, habFold, habPlain, it) }) return 120
+
+    val haystackRaw = "$nameRaw $sciRaw $famRaw $habRaw"
+    val haystackFold = "$nameFold ${normalizeGermanSearch(sciRaw)} $famFold $habFold"
+    val haystackPlain = "$namePlain ${stripDiacriticsOnly(sciRaw)} $famPlain $habPlain"
+    if (tokens.all { fieldMatchesToken(haystackRaw, haystackFold, haystackPlain, it) }) return 80
+
+    return 0
+}
+
+fun matchesBirdQuery(species: BirdSpecies, rawQuery: String): Boolean {
+    return birdSearchScore(species, rawQuery) > 0
+}
+
+fun rankBirdsByQuery(birds: List<BirdSpecies>, rawQuery: String): List<BirdSpecies> {
+    if (rawQuery.isBlank()) return birds
+    return birds.mapNotNull { sp ->
+        val score = birdSearchScore(sp, rawQuery)
+        if (score > 0) sp to score else null
+    }.sortedWith(
+        compareByDescending<Pair<BirdSpecies, Int>> { it.second }
+            .thenBy { it.first.rarity }
+            .thenBy { it.first.germanName }
+    ).map { it.first }
+}
+
+fun rankBirdProgressByQuery(birds: List<BirdWithProgress>, rawQuery: String): List<BirdWithProgress> {
+    if (rawQuery.isBlank()) return birds
+    return birds.mapNotNull { item ->
+        val score = birdSearchScore(item.species, rawQuery)
+        if (score > 0) item to score else null
+    }.sortedWith(
+        compareByDescending<Pair<BirdWithProgress, Int>> { it.second }
+            .thenBy { it.first.species.rarity }
+            .thenBy { it.first.species.germanName }
+    ).map { it.first }
 }
 
 sealed interface UiState<out T> {
@@ -145,21 +228,21 @@ class SaalfeldViewModel(
         publicProfileFlow = myPublicProfile
     ).stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000L),
+        started = SharingStarted.Eagerly,
         initialValue = PersonalStats()
     )
 
     val userSightings: StateFlow<List<SightingEntry>> = repository.observeUserSightings(currentUserId)
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000L),
+            started = SharingStarted.Eagerly,
             initialValue = emptyList()
         )
 
     val userPhotos: StateFlow<List<SavedBirdPhoto>> = repository.observeUserPhotos(currentUserId)
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000L),
+            started = SharingStarted.Eagerly,
             initialValue = emptyList()
         )
 
@@ -390,8 +473,7 @@ class SaalfeldViewModel(
         _selectedFamily,
         _discoveryFilter
     ) { birds, query, rarity, family, filter ->
-        birds.filter { item ->
-            val matchesQuery = matchesBirdQuery(item.species, query)
+        val filtered = birds.filter { item ->
             val matchesRarity = rarity == null || item.species.rarity == rarity
             val matchesFamily = family == null || item.species.family == family
             val matchesDiscovery = when (filter) {
@@ -399,7 +481,12 @@ class SaalfeldViewModel(
                 DiscoveryFilter.DISCOVERED -> item.discovered
                 DiscoveryFilter.UNDISCOVERED -> !item.discovered
             }
-            matchesQuery && matchesRarity && matchesFamily && matchesDiscovery
+            matchesRarity && matchesFamily && matchesDiscovery
+        }
+        if (query.isBlank()) {
+            filtered
+        } else {
+            rankBirdProgressByQuery(filtered, query)
         }
     }.stateIn(
         scope = viewModelScope,

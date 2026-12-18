@@ -55,24 +55,28 @@ class BirdCatalogStore private constructor(context: Context) {
                 val cachedUrls = imagePrefs.all
                 val parsed = buildList(array.length()) {
                     for (i in 0 until array.length()) {
-                        val obj = array.getJSONObject(i)
-                        val id = obj.getString("id")
-                        val bundledUrl = obj.optString("imageUrl", "").takeIf { it.isNotBlank() }
-                        val cachedUrl = (cachedUrls[id] as? String)?.takeIf { it.isNotBlank() }
-                        val attribution = obj.optString("imageAttribution", "").takeIf { it.isNotBlank() }
-                            ?: "Wikipedia / Wikimedia Commons"
-                        add(
-                            BirdSpecies(
-                                id = id,
-                                germanName = obj.getString("germanName"),
-                                scientificName = obj.getString("scientificName"),
-                                family = obj.getString("family"),
-                                rarity = obj.getInt("rarity"),
-                                habitat = obj.getString("habitat"),
-                                imageUrl = bundledUrl ?: cachedUrl,
-                                imageAttribution = attribution
+                        try {
+                            val obj = array.getJSONObject(i)
+                            val id = obj.getString("id")
+                            val bundledUrl = obj.optString("imageUrl", "").takeIf { it.isNotBlank() }
+                            val cachedUrl = (cachedUrls[id] as? String)?.takeIf { it.isNotBlank() }
+                            val attribution = obj.optString("imageAttribution", "").takeIf { it.isNotBlank() }
+                                ?: "Wikipedia / Wikimedia Commons"
+                            add(
+                                BirdSpecies(
+                                    id = id,
+                                    germanName = obj.getString("germanName"),
+                                    scientificName = obj.getString("scientificName"),
+                                    family = obj.getString("family"),
+                                    rarity = obj.getInt("rarity"),
+                                    habitat = obj.getString("habitat"),
+                                    imageUrl = bundledUrl ?: cachedUrl,
+                                    imageAttribution = attribution
+                                )
                             )
-                        )
+                        } catch (itemErr: Exception) {
+                            Log.w(TAG, "Skipping malformed bird entry at index $i", itemErr)
+                        }
                     }
                 }.sortedWith(
                     compareBy<BirdSpecies> { it.rarity }

@@ -116,7 +116,7 @@ import com.example.ui.theme.TextSage
 import com.example.ui.theme.TextWhite
 import com.example.ui.viewmodel.PhotoStage
 import androidx.compose.runtime.produceState
-import com.example.ui.viewmodel.matchesBirdQuery
+import com.example.ui.viewmodel.rankBirdProgressByQuery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -572,8 +572,15 @@ fun PhotosIdentifyScreen(
             var queryField by rememberSaveable(stateSaver = TextFieldValue.Saver) {
                 mutableStateOf(TextFieldValue(""))
             }
-            val filtered = remember(queryField.text, allBirds) {
-                allBirds.filter { matchesBirdQuery(it.species, queryField.text) }
+            var showAllSpecies by remember { mutableStateOf(false) }
+            val filtered = remember(queryField.text, allBirds, showAllSpecies) {
+                if (queryField.text.isNotBlank()) {
+                    rankBirdProgressByQuery(allBirds, queryField.text)
+                } else if (showAllSpecies) {
+                    allBirds
+                } else {
+                    allBirds.filter { it.species.rarity == 1 }.take(15)
+                }
             }
 
             Column(
@@ -608,12 +615,33 @@ fun PhotosIdentifyScreen(
                                 .fillMaxWidth()
                                 .padding(vertical = 6.dp)
                         ) {
-                            Text(
-                                text = stage.infoMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = CrownGold,
-                                modifier = Modifier.padding(10.dp)
-                            )
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = stage.infoMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CrownGold
+                                )
+                                OutlinedButton(
+                                    onClick = { onPhotoReady(stage.bitmap) },
+                                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.7f)),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("retry_ai_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = EmeraldPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Erneut mit KI versuchen", color = EmeraldPrimary)
+                                }
+                            }
                         }
                     }
 
@@ -669,6 +697,31 @@ fun PhotosIdentifyScreen(
                             }
                         }
                         Spacer(modifier = Modifier.height(8.dp))
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = when {
+                                queryField.text.isNotBlank() -> "${filtered.size} Treffer für „${queryField.text.trim()}“"
+                                showAllSpecies -> "Alle ${allBirds.size} Arten im Register"
+                                else -> "Schnellauswahl (häufige Arten)"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSage
+                        )
+                        if (queryField.text.isBlank()) {
+                            TextButton(onClick = { showAllSpecies = !showAllSpecies }) {
+                                Text(
+                                    text = if (showAllSpecies) "Weniger" else "Alle ${allBirds.size} zeigen",
+                                    color = EmeraldPrimary,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
                     }
 
                     if (filtered.isEmpty()) {
@@ -1098,7 +1151,7 @@ private fun AlbumPhotoDetailDialog(
     if (showSpeciesPicker) {
         var searchField by remember { mutableStateOf(TextFieldValue("")) }
         val filtered = remember(searchField.text, allBirds) {
-            allBirds.filter { matchesBirdQuery(it.species, searchField.text) }.take(60)
+            rankBirdProgressByQuery(allBirds, searchField.text).take(60)
         }
         AlertDialog(
             onDismissRequest = { showSpeciesPicker = false },

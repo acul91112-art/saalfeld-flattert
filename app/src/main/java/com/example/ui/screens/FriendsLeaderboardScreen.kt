@@ -32,6 +32,14 @@ import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Today
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -98,6 +106,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+const val APP_INVITE_URL = "https://ais-pre-vjdjf6srj76elvci3z3qsw-1044140114537.europe-west2.run.app"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FriendsLeaderboardScreen(
@@ -116,6 +126,7 @@ fun FriendsLeaderboardScreen(
     onRemoveFriend: (String, String) -> Unit,
     contentPadding: PaddingValues
 ) {
+    val context = LocalContext.current
     var scopeFilter by remember { mutableStateOf(LeaderboardScope.ALL_USERS) }
     var friendSearchQuery by remember { mutableStateOf("") }
     var selectedProfile by remember { mutableStateOf<PublicBirdProfile?>(null) }
@@ -182,6 +193,104 @@ fun FriendsLeaderboardScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSage
                     )
+                }
+            }
+
+            // Freunde zu VogelKing einladen
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = ForestSurface),
+                    border = BorderStroke(1.dp, CrownGold.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = null,
+                                tint = CrownGold,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Freunde zu VogelKing einladen",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = CrownGold,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = "Teile den Einladungslink mit deinen Freunden, damit ihr gemeinsam Vögel zählt und euch in der Bestenliste messt.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSage
+                        )
+                        Surface(
+                            color = ForestElevated,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, ForestOutline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = APP_INVITE_URL,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    val text = "Entdecke Vögel mit mir in VogelKing! Hier kannst du die App öffnen:\n$APP_INVITE_URL"
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "Einladung zu VogelKing")
+                                        putExtra(Intent.EXTRA_TEXT, text)
+                                    }
+                                    context.startActivity(Intent.createChooser(sendIntent, "VogelKing teilen"))
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = EmeraldPrimary,
+                                    contentColor = ForestDeep
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("invite_share_button")
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Link teilen", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("VogelKing Einladungslink", APP_INVITE_URL))
+                                    Toast.makeText(context, "Einladungslink kopiert!", Toast.LENGTH_SHORT).show()
+                                },
+                                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.65f)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("invite_copy_button")
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Kopieren", color = EmeraldPrimary)
+                            }
+                        }
+                    }
                 }
             }
 

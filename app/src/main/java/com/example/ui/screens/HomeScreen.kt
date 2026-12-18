@@ -35,6 +35,9 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Visibility
+import android.content.Intent
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -110,6 +113,7 @@ fun HomeScreen(
     onSignOut: () -> Unit,
     contentPadding: PaddingValues
 ) {
+    val context = LocalContext.current
     var showAccountDialog by remember { mutableStateOf(false) }
 
     val animatedTotalBirds by animateIntAsState(
@@ -234,7 +238,7 @@ fun HomeScreen(
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = "Saalfeld flattert 3.0",
+                                text = "VogelKing",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = CrownGold
                             )
@@ -622,6 +626,31 @@ fun HomeScreen(
                         Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Benutzername / Profilbild ändern")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val shareText = "Komm zu VogelKing – entdecke und zähle Vögel rund um Saalfeld & Thüringen!\n\n$APP_INVITE_URL"
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "Einladung zu VogelKing")
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            context.startActivity(Intent.createChooser(intent, "Freunde einladen"))
+                        },
+                        border = BorderStroke(1.dp, CrownGold.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("home_invite_friends_button")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Share,
+                            contentDescription = null,
+                            tint = CrownGold,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Freunde einladen", color = CrownGold)
                     }
                     OutlinedButton(
                         onClick = {

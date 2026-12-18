@@ -97,7 +97,13 @@ import com.example.data.model.BirdSpecies
 import com.example.ui.components.MapLocationPickerDialog
 import com.example.ui.components.SightingDraftResult
 import com.example.ui.components.SightingEditorDialog
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.SatelliteAlt
+import androidx.compose.runtime.mutableIntStateOf
+import com.example.ui.components.SatelliteMapView
+import com.example.ui.components.WebMercatorProjection
 import com.example.ui.viewmodel.matchesBirdQuery
+import com.example.ui.viewmodel.rankBirdsByQuery
 
 @Composable
 fun BirdMapScreen(
@@ -119,6 +125,10 @@ fun BirdMapScreen(
     var selectedRarity by remember { mutableStateOf<Int?>(null) }
     var selectedPinId by remember { mutableStateOf<String?>(null) }
     var tappedLatLon by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var useSatellite by remember { mutableStateOf(true) }
+    var mapCenterLat by remember { mutableStateOf(ThuringiaGeo.DEFAULT_LAT) }
+    var mapCenterLon by remember { mutableStateOf(ThuringiaGeo.DEFAULT_LON) }
+    var satelliteZoom by remember { mutableIntStateOf(12) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var canvasSize by remember { mutableStateOf(IntSize(600, 340)) }
@@ -182,7 +192,7 @@ fun BirdMapScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Saalfeld Naturkarte",
+                        text = if (useSatellite) "Satellitenkarte Saalfeld" else "Saalfeld Naturkarte",
                         style = MaterialTheme.typography.headlineMedium,
                         color = TextWhite
                     )
@@ -296,6 +306,32 @@ fun BirdMapScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilterChip(
+                    selected = useSatellite,
+                    onClick = { useSatellite = true },
+                    leadingIcon = { Icon(Icons.Rounded.SatelliteAlt, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Satellit") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = EmeraldDarkContainer,
+                        selectedLabelColor = MintOnContainer,
+                        containerColor = ForestSurface,
+                        labelColor = TextSage
+                    ),
+                    modifier = Modifier.testTag("map_mode_satellite")
+                )
+                FilterChip(
+                    selected = !useSatellite,
+                    onClick = { useSatellite = false },
+                    leadingIcon = { Icon(Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Naturkarte") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = EmeraldDarkContainer,
+                        selectedLabelColor = MintOnContainer,
+                        containerColor = ForestSurface,
+                        labelColor = TextSage
+                    ),
+                    modifier = Modifier.testTag("map_mode_vector")
+                )
+                FilterChip(
                     selected = !onlyMine,
                     onClick = { onlyMine = false },
                     label = { Text("Alle sichtbaren") },
@@ -345,34 +381,62 @@ fun BirdMapScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .onSizeChanged { canvasSize = it }
-                        .pointerInput(zoom) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                val maxPanX = (size.width * 0.48f * zoom).coerceAtLeast(180f)
-                                val maxPanY = (size.height * 0.48f * zoom).coerceAtLeast(140f)
-                                panOffset = Offset(
-                                    x = (panOffset.x + dragAmount.x).coerceIn(-maxPanX, maxPanX),
-                                    y = (panOffset.y + dragAmount.y).coerceIn(-maxPanY, maxPanY)
-                                )
-                            }
-                        }
+                        .then(
+                            if (!useSatellite) {
+                                Modifier.pointerInput(zoom) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        val maxPanX = (size.width * 0.48f * zoom).coerceAtLeast(180f)
+                                        val maxPanY = (size.height * 0.48f * zoom).coerceAtLeast(140f)
+                                        panOffset = Offset(
+                                            x = (panOffset.x + dragAmount.x).coerceIn(-maxPanX, maxPanX),
+                                            y = (panOffset.y + dragAmount.y).coerceIn(-maxPanY, maxPanY)
+                                        )
+                                    }
+                                }
+                            } else Modifier
+                        )
                 ) {
-                    ThuringiaMapCanvas(
-                        pins = pins,
-                        selectedPinId = selectedPinId,
-                        pickedLatLon = tappedLatLon,
-                        zoom = zoom,
-                        panOffset = panOffset,
-                        onMapTapLatLon = if (onCreateSighting != null) { lat, lon ->
-                            selectedPinId = null
-                            tappedLatLon = lat to lon
-                        } else null,
-                        onPinTap = { pin ->
-                            tappedLatLon = null
-                            selectedPinId = pin.id
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    if (useSatellite) {
+                        SatelliteMapView(
+                            centerLat = mapCenterLat,
+                            centerLon = mapCenterLon,
+                            zoom = satelliteZoom,
+                            pins = pins,
+                            selectedPinId = selectedPinId,
+                            pickedLatLon = tappedLatLon,
+                            onCenterChange = { lat, lon ->
+                                mapCenterLat = lat
+                                mapCenterLon = lon
+                            },
+                            onMapTapLatLon = if (onCreateSighting != null) { lat, lon ->
+                                selectedPinId = null
+                                tappedLatLon = lat to lon
+                            } else null,
+                            onPinTap = { pin ->
+                                tappedLatLon = null
+                                selectedPinId = pin.id
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        ThuringiaMapCanvas(
+                            pins = pins,
+                            selectedPinId = selectedPinId,
+                            pickedLatLon = tappedLatLon,
+                            zoom = zoom,
+                            panOffset = panOffset,
+                            onMapTapLatLon = if (onCreateSighting != null) { lat, lon ->
+                                selectedPinId = null
+                                tappedLatLon = lat to lon
+                            } else null,
+                            onPinTap = { pin ->
+                                tappedLatLon = null
+                                selectedPinId = pin.id
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
                     // Ortslegende oben links
                     Surface(
@@ -385,7 +449,7 @@ fun BirdMapScreen(
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                             Text(
-                                text = "Saale · Hohenwarte · Thüringer Wald",
+                                text = if (useSatellite) "Satellit · Zoom $satelliteZoom" else "Saale · Hohenwarte · Thüringer Wald",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = EmeraldPrimary
                             )
@@ -405,7 +469,13 @@ fun BirdMapScreen(
                             .padding(10.dp)
                     ) {
                         FilledTonalIconButton(
-                            onClick = { zoom = (zoom + 0.35f).coerceAtMost(2.8f) },
+                            onClick = {
+                                if (useSatellite) {
+                                    satelliteZoom = (satelliteZoom + 1).coerceAtMost(WebMercatorProjection.MAX_ZOOM)
+                                } else {
+                                    zoom = (zoom + 0.35f).coerceAtMost(2.8f)
+                                }
+                            },
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = ForestSurface.copy(alpha = 0.92f),
                                 contentColor = TextWhite
@@ -414,7 +484,13 @@ fun BirdMapScreen(
                             Icon(Icons.Rounded.Add, contentDescription = "Hineinzoomen")
                         }
                         FilledTonalIconButton(
-                            onClick = { zoom = (zoom - 0.35f).coerceAtLeast(0.8f) },
+                            onClick = {
+                                if (useSatellite) {
+                                    satelliteZoom = (satelliteZoom - 1).coerceAtLeast(WebMercatorProjection.MIN_ZOOM)
+                                } else {
+                                    zoom = (zoom - 0.35f).coerceAtLeast(0.8f)
+                                }
+                            },
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = ForestSurface.copy(alpha = 0.92f),
                                 contentColor = TextWhite
@@ -424,8 +500,14 @@ fun BirdMapScreen(
                         }
                         FilledTonalIconButton(
                             onClick = {
-                                zoom = 1f
-                                panOffset = Offset.Zero
+                                if (useSatellite) {
+                                    mapCenterLat = ThuringiaGeo.DEFAULT_LAT
+                                    mapCenterLon = ThuringiaGeo.DEFAULT_LON
+                                    satelliteZoom = 12
+                                } else {
+                                    zoom = 1f
+                                    panOffset = Offset.Zero
+                                }
                             },
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = ForestSurface.copy(alpha = 0.92f),
@@ -649,15 +731,21 @@ fun BirdMapScreen(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(ForestElevated)
                                 .clickable {
-                                    val targetZoom = 1.65f
-                                    zoom = targetZoom
-                                    val (nx, ny) = com.example.ui.components.MapProjection.latLonToNormalized(lm.lat, lm.lon)
-                                    val w = canvasSize.width.toFloat().coerceAtLeast(1f)
-                                    val h = canvasSize.height.toFloat().coerceAtLeast(1f)
-                                    panOffset = Offset(
-                                        x = (0.5f - nx) * w * targetZoom,
-                                        y = (0.5f - ny) * h * targetZoom
-                                    )
+                                    if (useSatellite) {
+                                        mapCenterLat = lm.lat
+                                        mapCenterLon = lm.lon
+                                        satelliteZoom = 14
+                                    } else {
+                                        val targetZoom = 1.65f
+                                        zoom = targetZoom
+                                        val (nx, ny) = com.example.ui.components.MapProjection.latLonToNormalized(lm.lat, lm.lon)
+                                        val w = canvasSize.width.toFloat().coerceAtLeast(1f)
+                                        val h = canvasSize.height.toFloat().coerceAtLeast(1f)
+                                        panOffset = Offset(
+                                            x = (0.5f - nx) * w * targetZoom,
+                                            y = (0.5f - ny) * h * targetZoom
+                                        )
+                                    }
                                 }
                                 .padding(horizontal = 12.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -679,9 +767,7 @@ fun BirdMapScreen(
     if (showCreateSpeciesPicker) {
         var pickerQuery by remember { mutableStateOf("") }
         val filteredSpecies = remember(allBirds, pickerQuery) {
-            allBirds.map { it.species }
-                .filter { matchesBirdQuery(it, pickerQuery) }
-                .take(80)
+            rankBirdsByQuery(allBirds.map { it.species }, pickerQuery).take(80)
         }
         AlertDialog(
             onDismissRequest = { showCreateSpeciesPicker = false },

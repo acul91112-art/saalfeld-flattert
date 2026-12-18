@@ -203,7 +203,7 @@ class PhotoIdentifyViewModel(
             e is UnknownHostException || "unable to resolve host" in raw || "network" in raw ->
                 "Keine Internetverbindung für die KI-Bestimmung. Bitte wähle die Art manuell."
             "app check" in raw || "403" in raw ->
-                "KI-Bestimmung derzeit wegen Firebase App Check blockiert (Debug-Token nicht autorisiert oder Release-Schlüssel fehlt). Bitte wähle die Art manuell."
+                "KI-Bestimmung derzeit wegen Firebase App Check gesperrt (bitte Debug-Token oder reCAPTCHA-Schlüssel in Firebase freigeben). Wähle die Art solange über die Suche."
             "429" in raw || "quota" in raw ->
                 "KI-Kontingent vorübergehend ausgeschöpft. Bitte wähle die Art manuell oder versuche es gleich erneut."
             else ->
